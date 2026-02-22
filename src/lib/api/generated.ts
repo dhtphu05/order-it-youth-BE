@@ -68,7 +68,6 @@ export interface ComboComponentDto {
 export type ComboResponseDtoPricingType =
   (typeof ComboResponseDtoPricingType)[keyof typeof ComboResponseDtoPricingType];
 
-// eslint-disable-next-line @typescript-eslint/no-redeclare
 export const ComboResponseDtoPricingType = {
   FIXED_PRICE: 'FIXED_PRICE',
   SUM_COMPONENTS: 'SUM_COMPONENTS',
@@ -111,7 +110,6 @@ export interface CheckoutItemDto {
 export type CheckoutOrderDtoFulfillmentType =
   (typeof CheckoutOrderDtoFulfillmentType)[keyof typeof CheckoutOrderDtoFulfillmentType];
 
-// eslint-disable-next-line @typescript-eslint/no-redeclare
 export const CheckoutOrderDtoFulfillmentType = {
   DELIVERY: 'DELIVERY',
   PICKUP_SCHOOL: 'PICKUP_SCHOOL',
@@ -120,7 +118,6 @@ export const CheckoutOrderDtoFulfillmentType = {
 export type CheckoutOrderDtoPaymentMethod =
   (typeof CheckoutOrderDtoPaymentMethod)[keyof typeof CheckoutOrderDtoPaymentMethod];
 
-// eslint-disable-next-line @typescript-eslint/no-redeclare
 export const CheckoutOrderDtoPaymentMethod = {
   VIETQR: 'VIETQR',
   CASH: 'CASH',
@@ -175,7 +172,6 @@ export interface OrderItemResponseDto {
 export type OrderResponseDtoFulfillmentType =
   (typeof OrderResponseDtoFulfillmentType)[keyof typeof OrderResponseDtoFulfillmentType];
 
-// eslint-disable-next-line @typescript-eslint/no-redeclare
 export const OrderResponseDtoFulfillmentType = {
   DELIVERY: 'DELIVERY',
   PICKUP_SCHOOL: 'PICKUP_SCHOOL',
@@ -184,7 +180,6 @@ export const OrderResponseDtoFulfillmentType = {
 export type OrderResponseDtoPaymentMethod =
   (typeof OrderResponseDtoPaymentMethod)[keyof typeof OrderResponseDtoPaymentMethod];
 
-// eslint-disable-next-line @typescript-eslint/no-redeclare
 export const OrderResponseDtoPaymentMethod = {
   VIETQR: 'VIETQR',
   CASH: 'CASH',
@@ -194,7 +189,6 @@ export const OrderResponseDtoPaymentMethod = {
 export type OrderResponseDtoPaymentStatus =
   (typeof OrderResponseDtoPaymentStatus)[keyof typeof OrderResponseDtoPaymentStatus];
 
-// eslint-disable-next-line @typescript-eslint/no-redeclare
 export const OrderResponseDtoPaymentStatus = {
   PENDING: 'PENDING',
   SUCCESS: 'SUCCESS',
@@ -208,7 +202,6 @@ export const OrderResponseDtoPaymentStatus = {
 export type OrderResponseDtoOrderStatus =
   (typeof OrderResponseDtoOrderStatus)[keyof typeof OrderResponseDtoOrderStatus];
 
-// eslint-disable-next-line @typescript-eslint/no-redeclare
 export const OrderResponseDtoOrderStatus = {
   CREATED: 'CREATED',
   PAID: 'PAID',
@@ -280,7 +273,6 @@ export interface PaymentIntentBankDto {
 export type PaymentIntentResponseDtoPaymentStatus =
   (typeof PaymentIntentResponseDtoPaymentStatus)[keyof typeof PaymentIntentResponseDtoPaymentStatus];
 
-// eslint-disable-next-line @typescript-eslint/no-redeclare
 export const PaymentIntentResponseDtoPaymentStatus = {
   PENDING: 'PENDING',
   SUCCESS: 'SUCCESS',
@@ -337,7 +329,6 @@ export interface ConfirmPaymentDto {
 export type PaymentRecordDtoPaymentStatus =
   (typeof PaymentRecordDtoPaymentStatus)[keyof typeof PaymentRecordDtoPaymentStatus];
 
-// eslint-disable-next-line @typescript-eslint/no-redeclare
 export const PaymentRecordDtoPaymentStatus = {
   PENDING: 'PENDING',
   SUCCESS: 'SUCCESS',
@@ -501,7 +492,6 @@ export interface AdminComboComponentDto {
 export type AdminCreateComboDtoPricingType =
   (typeof AdminCreateComboDtoPricingType)[keyof typeof AdminCreateComboDtoPricingType];
 
-// eslint-disable-next-line @typescript-eslint/no-redeclare
 export const AdminCreateComboDtoPricingType = {
   FIXED_PRICE: 'FIXED_PRICE',
   SUM_COMPONENTS: 'SUM_COMPONENTS',
@@ -562,7 +552,6 @@ export interface AdminCreateComboDto {
 export type AdminUpdateComboDtoPricingType =
   (typeof AdminUpdateComboDtoPricingType)[keyof typeof AdminUpdateComboDtoPricingType];
 
-// eslint-disable-next-line @typescript-eslint/no-redeclare
 export const AdminUpdateComboDtoPricingType = {
   FIXED_PRICE: 'FIXED_PRICE',
   SUM_COMPONENTS: 'SUM_COMPONENTS',
@@ -660,7 +649,6 @@ export interface AdminStartFulfilmentDto {
 export type AdminFailFulfilmentDtoReasonCode =
   (typeof AdminFailFulfilmentDtoReasonCode)[keyof typeof AdminFailFulfilmentDtoReasonCode];
 
-// eslint-disable-next-line @typescript-eslint/no-redeclare
 export const AdminFailFulfilmentDtoReasonCode = {
   CUSTOMER_NO_SHOW: 'CUSTOMER_NO_SHOW',
   UNREACHABLE: 'UNREACHABLE',

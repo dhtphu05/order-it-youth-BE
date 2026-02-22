@@ -1,4 +1,3 @@
-
 import {
   ForbiddenException,
   Injectable,
@@ -17,7 +16,7 @@ import { TeamContext } from 'src/common/interfaces/team-context.interface';
 
 @Injectable()
 export class TeamShipmentsService {
-  constructor(private readonly prisma: PrismaService) { }
+  constructor(private readonly prisma: PrismaService) {}
 
   private async findOrderAndValidate(
     code: string,
@@ -348,9 +347,9 @@ export class TeamShipmentsService {
     const membership = await this.prisma.team_members.findFirst({
       where: {
         team_id: order.team_id,
-        user_id: shipperId
+        user_id: shipperId,
       },
-      include: { user: true }
+      include: { user: true },
     });
 
     if (!membership) {
@@ -366,8 +365,8 @@ export class TeamShipmentsService {
           status: shipment_status.ASSIGNED,
           assigned_user_id: shipperId,
           assigned_name: membership.user.full_name,
-          assigned_phone: membership.user.phone
-        }
+          assigned_phone: membership.user.phone,
+        },
       });
     } else {
       // If shipment exists, update assignment (even if already assigned? Public implies flexible init)
@@ -378,8 +377,8 @@ export class TeamShipmentsService {
           status: shipment_status.ASSIGNED,
           assigned_user_id: shipperId,
           assigned_name: membership.user.full_name,
-          assigned_phone: membership.user.phone
-        }
+          assigned_phone: membership.user.phone,
+        },
       });
     }
 

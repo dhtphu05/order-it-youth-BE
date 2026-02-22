@@ -9,8 +9,13 @@ import { PayOSController } from './payos.controller';
 
 @Module({
   controllers: [PaymentsController, PayOSController],
-  providers: [PaymentsService, PaymentProviderFactory, VietQrProvider, PayOSProvider, PayOSService],
+  providers: [
+    PaymentsService,
+    PaymentProviderFactory,
+    VietQrProvider,
+    PayOSProvider,
+    PayOSService,
+  ],
   exports: [PaymentsService, PaymentProviderFactory, PayOSService],
 })
-export class PaymentsModule { }
-
+export class PaymentsModule {}

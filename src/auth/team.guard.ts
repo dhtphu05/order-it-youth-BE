@@ -11,7 +11,7 @@ import { user_role } from '@prisma/client';
 
 @Injectable()
 export class TeamGuard implements CanActivate {
-  constructor(private readonly prisma: PrismaService) { }
+  constructor(private readonly prisma: PrismaService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
@@ -22,7 +22,7 @@ export class TeamGuard implements CanActivate {
     }
 
     if (user.role === user_role.ADMIN) {
-      (request as any).teamContext = this.buildAdminContext();
+      request.teamContext = this.buildAdminContext();
       return true;
     }
 
@@ -36,13 +36,16 @@ export class TeamGuard implements CanActivate {
 
     const teamContext: TeamContext = {
       teamIds: memberships.map((membership) => membership.team_id),
-      rolesByTeam: memberships.reduce<Record<string, string>>((acc, membership) => {
-        acc[membership.team_id] = membership.role;
-        return acc;
-      }, {}),
+      rolesByTeam: memberships.reduce<Record<string, string>>(
+        (acc, membership) => {
+          acc[membership.team_id] = membership.role;
+          return acc;
+        },
+        {},
+      ),
     };
 
-    (request as any).teamContext = teamContext;
+    request.teamContext = teamContext;
     return true;
   }
 

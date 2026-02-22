@@ -1,4 +1,3 @@
-
 import { Module } from '@nestjs/common';
 import { PrismaModule } from 'src/prisma/prisma.module';
 import { TeamOrdersController } from './team-orders.controller';
@@ -27,4 +26,4 @@ import { PublicTeamsService } from './public-teams.service';
     PublicTeamsService,
   ],
 })
-export class TeamModule { }
+export class TeamModule {}

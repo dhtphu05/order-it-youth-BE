@@ -4,7 +4,11 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { UploadApiOptions, UploadApiResponse, v2 as cloudinary } from 'cloudinary';
+import {
+  UploadApiOptions,
+  UploadApiResponse,
+  v2 as cloudinary,
+} from 'cloudinary';
 import type { Express } from 'express';
 
 @Injectable()

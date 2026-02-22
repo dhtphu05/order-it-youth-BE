@@ -37,4 +37,4 @@ import { DonationsModule } from './donations/donations.module';
     DonationsModule,
   ],
 })
-export class AppModule { }
+export class AppModule {}

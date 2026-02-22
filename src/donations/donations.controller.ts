@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards, Delete } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+  Delete,
+} from '@nestjs/common';
 import { DonationsService } from './donations.service';
 import { CreateDonationDto } from './dto/create-donation.dto';
 import { DonationPaymentStatus, DonationPaymentProvider } from '@prisma/client';
@@ -12,57 +21,71 @@ import { DonationPaymentStatus, DonationPaymentProvider } from '@prisma/client';
 
 @Controller('donations')
 export class DonationsController {
-    constructor(private readonly donationsService: DonationsService) { }
+  constructor(private readonly donationsService: DonationsService) {}
 
-    @Post()
-    create(@Body() dto: CreateDonationDto) {
-        return this.donationsService.create(dto);
-    }
+  @Post()
+  create(@Body() dto: CreateDonationDto) {
+    return this.donationsService.create(dto);
+  }
 
-    @Get()
-    search(
-        @Query('mssv') mssv?: string,
-        @Query('page') page?: number,
-        @Query('limit') limit?: number,
-    ) {
-        return this.donationsService.findAllPublic({ mssv, page, limit });
-    }
+  @Get()
+  search(
+    @Query('mssv') mssv?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('has_class') has_class?: string,
+  ) {
+    return this.donationsService.findAllPublic({
+      mssv,
+      page,
+      limit,
+      has_class,
+    });
+  }
 }
 
 @Controller('admin/donations')
 export class AdminDonationsController {
-    constructor(private readonly donationsService: DonationsService) { }
+  constructor(private readonly donationsService: DonationsService) {}
 
-    @Get()
-    findAll(
-        @Query('mssv') mssv?: string,
-        @Query('provider') provider?: DonationPaymentProvider,
-        @Query('status') status?: DonationPaymentStatus,
-        @Query('startDate') startDate?: string,
-        @Query('endDate') endDate?: string,
-        @Query('page') page?: number,
-        @Query('limit') limit?: number,
-    ) {
-        return this.donationsService.findAll({ mssv, provider, status, startDate, endDate, page, limit });
-    }
+  @Get()
+  findAll(
+    @Query('mssv') mssv?: string,
+    @Query('provider') provider?: DonationPaymentProvider,
+    @Query('status') status?: DonationPaymentStatus,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.donationsService.findAll({
+      mssv,
+      provider,
+      status,
+      startDate,
+      endDate,
+      page,
+      limit,
+    });
+  }
 
-    @Post(':id/confirm')
-    confirm(@Param('id') id: string) {
-        return this.donationsService.confirm(id);
-    }
+  @Post(':id/confirm')
+  confirm(@Param('id') id: string) {
+    return this.donationsService.confirm(id);
+  }
 
-    @Delete(':id')
-    delete(@Param('id') id: string) {
-        return this.donationsService.delete(id);
-    }
+  @Delete(':id')
+  delete(@Param('id') id: string) {
+    return this.donationsService.delete(id);
+  }
 }
 
 @Controller('payments')
 export class PaymentsWebhookController {
-    // Stub for PayOS Webhook
-    @Post('payos/webhook')
-    handlePayOSWebhook(@Body() body: any) {
-        console.log('PayOS Webhook received:', body);
-        return { success: true };
-    }
+  // Stub for PayOS Webhook
+  @Post('payos/webhook')
+  handlePayOSWebhook(@Body() body: any) {
+    console.log('PayOS Webhook received:', body);
+    return { success: true };
+  }
 }

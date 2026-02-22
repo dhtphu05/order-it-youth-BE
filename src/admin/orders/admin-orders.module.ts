@@ -8,4 +8,4 @@ import { OrdersModule } from '../../orders/orders.module';
   controllers: [AdminOrdersController],
   providers: [AdminOrdersService],
 })
-export class AdminOrdersModule { }
+export class AdminOrdersModule {}

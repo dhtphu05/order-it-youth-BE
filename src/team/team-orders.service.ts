@@ -10,7 +10,7 @@ import { OrderResponseDto } from 'src/orders/dto/order-response.dto';
 
 @Injectable()
 export class TeamOrdersService {
-  constructor(private readonly prisma: PrismaService) { }
+  constructor(private readonly prisma: PrismaService) {}
 
   private toOrderResponseDto(order: orders): OrderResponseDto {
     return {
@@ -38,10 +38,10 @@ export class TeamOrdersService {
       })),
       team: (order as any).team
         ? {
-          id: (order as any).team.id,
-          code: (order as any).team.code,
-          name: (order as any).team.name,
-        }
+            id: (order as any).team.id,
+            code: (order as any).team.code,
+            name: (order as any).team.name,
+          }
         : undefined,
     };
   }

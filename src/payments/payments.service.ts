@@ -12,10 +12,7 @@ import { ConfirmPaymentDto } from './dto/confirm-payment.dto';
 export class PaymentsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async confirm(
-    dto: ConfirmPaymentDto,
-    adminUserId: string | null,
-  ) {
+  async confirm(dto: ConfirmPaymentDto, adminUserId: string | null) {
     const order = await this.prisma.orders.findFirst({
       where: { code: dto.order_code },
     });

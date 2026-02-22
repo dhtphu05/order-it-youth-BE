@@ -19,7 +19,10 @@ export class AuthService {
     return rest;
   }
 
-  async validateUser(email: string, password: string): Promise<SafeUser | null> {
+  async validateUser(
+    email: string,
+    password: string,
+  ): Promise<SafeUser | null> {
     const user = await this.prisma.users.findUnique({ where: { email } });
 
     if (!user) {
@@ -44,7 +47,7 @@ export class AuthService {
     const payload: JwtPayload = {
       sub: user.id,
       email: user.email,
-      role: user.role as user_role,
+      role: user.role,
     };
 
     const accessToken = await this.jwtService.signAsync(payload);

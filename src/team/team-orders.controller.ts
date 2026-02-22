@@ -15,11 +15,11 @@ import { TeamOrderListQueryDto } from './dto/team-order-list-query.dto';
 @Controller('team/orders')
 @UseGuards(JwtAuthGuard, TeamGuard)
 export class TeamOrdersController {
-  constructor(private readonly teamOrdersService: TeamOrdersService) { }
+  constructor(private readonly teamOrdersService: TeamOrdersService) {}
 
   @Get()
   async listOrders(@Req() req, @Query() query: TeamOrderListQueryDto) {
-    const { teamIds, rolesByTeam, isAdmin } = (req as any).teamContext;
+    const { teamIds, rolesByTeam, isAdmin } = req.teamContext;
 
     const filteredTeamIds = isAdmin
       ? teamIds
@@ -34,7 +34,7 @@ export class TeamOrdersController {
 
   @Get(':code')
   async getOrder(@Req() req, @Param('code') code: string) {
-    const { teamIds, rolesByTeam, isAdmin } = (req as any).teamContext;
+    const { teamIds, rolesByTeam, isAdmin } = req.teamContext;
 
     const filteredTeamIds = isAdmin
       ? teamIds
@@ -49,7 +49,7 @@ export class TeamOrdersController {
 
   @Delete(':code')
   async deleteOrder(@Req() req, @Param('code') code: string) {
-    const { teamIds, rolesByTeam, isAdmin } = (req as any).teamContext;
+    const { teamIds, rolesByTeam, isAdmin } = req.teamContext;
 
     const filteredTeamIds = isAdmin
       ? teamIds

@@ -30,7 +30,7 @@ export class AdminOrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ordersService: OrdersService,
-  ) { }
+  ) {}
 
   async list(query: AdminOrderListQueryDto) {
     const page = query.page ?? 1;

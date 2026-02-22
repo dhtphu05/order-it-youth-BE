@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma, users } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -75,7 +79,9 @@ export class AdminUsersService {
   }
 
   async create(dto: AdminCreateUserDto) {
-    const existing = await this.prisma.users.findUnique({ where: { email: dto.email } });
+    const existing = await this.prisma.users.findUnique({
+      where: { email: dto.email },
+    });
 
     if (existing) {
       throw new BadRequestException('EMAIL_TAKEN');

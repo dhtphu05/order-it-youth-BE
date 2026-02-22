@@ -35,7 +35,7 @@ import { OrderResponseDto } from '../../orders/dto/order-response.dto';
 @ApiBearerAuth('admin-jwt')
 @Controller('admin/orders')
 export class AdminOrdersController {
-  constructor(private readonly service: AdminOrdersService) { }
+  constructor(private readonly service: AdminOrdersService) {}
 
   @Get()
   @ApiOperation({
@@ -59,7 +59,8 @@ export class AdminOrdersController {
     name: 'paymentStatus',
     required: false,
     type: String,
-    description: 'Filter by payment status (PENDING, SUCCESS, FAILED, REFUNDED).',
+    description:
+      'Filter by payment status (PENDING, SUCCESS, FAILED, REFUNDED).',
   })
   @ApiQuery({
     name: 'fulfillmentType',
@@ -71,7 +72,8 @@ export class AdminOrdersController {
     name: 'q',
     required: false,
     type: String,
-    description: 'Search keyword for order code, customer name, phone or email.',
+    description:
+      'Search keyword for order code, customer name, phone or email.',
   })
   @ApiQuery({
     name: 'from',
@@ -93,7 +95,8 @@ export class AdminOrdersController {
   @Get(':code')
   @ApiOperation({
     summary: 'Get order detail',
-    description: 'Fetch an order by its code with items, payments and shipment.',
+    description:
+      'Fetch an order by its code with items, payments and shipment.',
   })
   @ApiParam({
     name: 'code',
@@ -138,7 +141,8 @@ export class AdminOrdersController {
   @Post(':code/fulfilment-start')
   @ApiOperation({
     summary: 'Start fulfilment',
-    description: 'Transition an order from PAID to FULFILLING before delivery attempts.',
+    description:
+      'Transition an order from PAID to FULFILLING before delivery attempts.',
   })
   @ApiParam({
     name: 'code',
@@ -238,7 +242,8 @@ export class AdminOrdersController {
   @Post(':code/fulfilment-complete')
   @ApiOperation({
     summary: 'Complete fulfilment',
-    description: 'Mark a fulfilling order as fulfilled and record the completion time.',
+    description:
+      'Mark a fulfilling order as fulfilled and record the completion time.',
   })
   @ApiParam({
     name: 'code',
@@ -301,7 +306,8 @@ export class AdminOrdersController {
   @Delete(':id')
   @ApiOperation({
     summary: 'Delete order',
-    description: 'Permanently delete an order and its associated data (items, payments, shipments).',
+    description:
+      'Permanently delete an order and its associated data (items, payments, shipments).',
   })
   @ApiParam({
     name: 'id',

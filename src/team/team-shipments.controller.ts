@@ -24,7 +24,7 @@ import type { Request } from 'express';
 @Controller()
 @UseGuards(JwtAuthGuard, TeamGuard)
 export class TeamShipmentsController {
-  constructor(private readonly teamShipmentsService: TeamShipmentsService) { }
+  constructor(private readonly teamShipmentsService: TeamShipmentsService) {}
 
   @Get('team/shipments/unassigned')
   async listUnassigned(

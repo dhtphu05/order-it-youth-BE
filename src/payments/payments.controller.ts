@@ -1,10 +1,4 @@
-import {
-  Body,
-  Controller,
-  Post,
-  Req,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -66,8 +60,7 @@ export class PaymentsController {
     type: ErrorResponseDto,
   })
   confirm(@Body() dto: ConfirmPaymentDto, @Req() req: RequestWithUser) {
-    const adminUserId =
-      req.user?.sub ?? req.user?.id ?? null;
+    const adminUserId = req.user?.sub ?? req.user?.id ?? null;
     return this.paymentsService.confirm(dto, adminUserId);
   }
 }

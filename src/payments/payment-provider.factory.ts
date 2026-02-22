@@ -6,19 +6,21 @@ import { PaymentProvider } from './interfaces/payment-provider.interface';
 
 @Injectable()
 export class PaymentProviderFactory {
-    constructor(
-        private readonly vietQr: VietQrProvider,
-        private readonly payOS: PayOSProvider,
-    ) { }
+  constructor(
+    private readonly vietQr: VietQrProvider,
+    private readonly payOS: PayOSProvider,
+  ) {}
 
-    getProvider(provider: DonationPaymentProvider): PaymentProvider {
-        switch (provider) {
-            case DonationPaymentProvider.VIETQR:
-                return this.vietQr;
-            case DonationPaymentProvider.PAYOS:
-                return this.payOS;
-            default:
-                throw new BadRequestException(`Unsupported payment provider: ${provider}`);
-        }
+  getProvider(provider: DonationPaymentProvider): PaymentProvider {
+    switch (provider) {
+      case DonationPaymentProvider.VIETQR:
+        return this.vietQr;
+      case DonationPaymentProvider.PAYOS:
+        return this.payOS;
+      default:
+        throw new BadRequestException(
+          `Unsupported payment provider: ${provider}`,
+        );
     }
+  }
 }

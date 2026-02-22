@@ -78,7 +78,14 @@ export class ComboResponseDto {
   @ApiProperty()
   slug: string;
 
-  @ApiProperty({ enum: ['FIXED_PRICE', 'SUM_COMPONENTS', 'SUM_MINUS_AMOUNT', 'SUM_MINUS_PERCENT'] })
+  @ApiProperty({
+    enum: [
+      'FIXED_PRICE',
+      'SUM_COMPONENTS',
+      'SUM_MINUS_AMOUNT',
+      'SUM_MINUS_PERCENT',
+    ],
+  })
   pricing_type: string;
 
   @ApiProperty({ type: 'integer' })

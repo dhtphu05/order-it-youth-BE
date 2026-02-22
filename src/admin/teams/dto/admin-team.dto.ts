@@ -14,7 +14,8 @@ export class AdminTeamListQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsString()
   @ApiPropertyOptional({
-    description: 'Search keyword applied to team name or code (case-insensitive).',
+    description:
+      'Search keyword applied to team name or code (case-insensitive).',
     example: 'Alpha',
   })
   q?: string;
@@ -76,13 +77,19 @@ export class AdminUpdateTeamDto {
   @IsOptional()
   @IsString()
   @MaxLength(120)
-  @ApiPropertyOptional({ description: 'Updated team name.', example: 'Fulfilment Squad' })
+  @ApiPropertyOptional({
+    description: 'Updated team name.',
+    example: 'Fulfilment Squad',
+  })
   name?: string;
 
   @IsOptional()
   @IsString()
   @MaxLength(40)
-  @ApiPropertyOptional({ description: 'Updated team code.', example: 'TEAM-SOUTH' })
+  @ApiPropertyOptional({
+    description: 'Updated team code.',
+    example: 'TEAM-SOUTH',
+  })
   code?: string;
 
   @IsOptional()
@@ -117,13 +124,18 @@ export class AdminTeamMemberDto {
   @ApiProperty({ description: 'Team member ID.', format: 'uuid' })
   id: string;
 
-  @ApiProperty({ description: 'User ID associated with this membership.', format: 'uuid' })
+  @ApiProperty({
+    description: 'User ID associated with this membership.',
+    format: 'uuid',
+  })
   userId: string;
 
   @ApiProperty({ description: 'Role inside the team.' })
   role: string;
 
-  @ApiPropertyOptional({ description: 'Full name loaded from the user profile.' })
+  @ApiPropertyOptional({
+    description: 'Full name loaded from the user profile.',
+  })
   fullName?: string;
 
   @ApiPropertyOptional({

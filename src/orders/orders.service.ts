@@ -52,15 +52,15 @@ type VariantRequirement = {
 
 type PriceChangeDetail =
   | {
-    variant_id: string;
-    old_price_vnd: number | null;
-    new_price_vnd: number;
-  }
+      variant_id: string;
+      old_price_vnd: number | null;
+      new_price_vnd: number;
+    }
   | {
-    combo_id: string;
-    old_unit_price_vnd: number | null;
-    new_unit_price_vnd: number;
-  };
+      combo_id: string;
+      old_unit_price_vnd: number | null;
+      new_unit_price_vnd: number;
+    };
 
 type StockIssueDetail = {
   variant_id: string;
@@ -73,7 +73,7 @@ export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
-  ) { }
+  ) {}
 
   async checkout(dto: CheckoutOrderDto): Promise<OrderResponseDto> {
     const existed = await this.prisma.idempotency_keys.findFirst({
@@ -109,19 +109,19 @@ export class OrdersService {
     const [variants, combos] = await Promise.all([
       variantIds.length
         ? this.prisma.product_variants.findMany({
-          where: { id: { in: variantIds } },
-          include: { product: true },
-        })
+            where: { id: { in: variantIds } },
+            include: { product: true },
+          })
         : [],
       comboIds.length
         ? this.prisma.combos.findMany({
-          where: { id: { in: comboIds } },
-          include: {
-            components: {
-              include: { variant: { include: { product: true } } },
+            where: { id: { in: comboIds } },
+            include: {
+              components: {
+                include: { variant: { include: { product: true } } },
+              },
             },
-          },
-        })
+          })
         : [],
     ]);
 
@@ -669,10 +669,10 @@ export class OrdersService {
       })),
       team: (order as any).team
         ? {
-          id: (order as any).team.id,
-          code: (order as any).team.code,
-          name: (order as any).team.name,
-        }
+            id: (order as any).team.id,
+            code: (order as any).team.code,
+            name: (order as any).team.name,
+          }
         : undefined,
       delivery_attempts: order.delivery_attempts,
       delivery_failed_at: order.delivery_failed_at ?? undefined,

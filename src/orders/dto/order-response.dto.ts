@@ -1,5 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { fulfillment_type, OrderStatus, payment_method, payment_status } from '@prisma/client';
+import {
+  fulfillment_type,
+  OrderStatus,
+  payment_method,
+  payment_status,
+} from '@prisma/client';
 
 export class OrderItemResponseDto {
   @ApiProperty()

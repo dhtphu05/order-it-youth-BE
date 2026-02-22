@@ -33,7 +33,8 @@ export class OrdersController {
   })
   @ApiResponse({
     status: 400,
-    description: 'INVALID_VARIANT, INVALID_COMBO, NO_VALID_ITEMS, or other validation errors.',
+    description:
+      'INVALID_VARIANT, INVALID_COMBO, NO_VALID_ITEMS, or other validation errors.',
     type: ErrorResponseDto,
   })
   checkout(@Body() dto: CheckoutOrderDto) {

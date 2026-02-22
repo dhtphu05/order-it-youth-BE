@@ -17,7 +17,8 @@ type JwtAuthPayload = {
 
 const base64UrlToBuffer = (value: string): Buffer => {
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
-  const padding = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+  const padding =
+    normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
   return Buffer.from(normalized + padding, 'base64');
 };
 

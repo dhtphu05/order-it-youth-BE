@@ -1,7 +1,4 @@
-import {
-  fulfillment_type,
-  payment_status,
-} from '@prisma/client';
+import { fulfillment_type, payment_status } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import {
   IsDate,

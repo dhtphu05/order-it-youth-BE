@@ -74,7 +74,8 @@ export class AdminConfirmPaymentDto {
   @IsInt()
   @Min(0)
   @ApiPropertyOptional({
-    description: 'Amount received in VND. Defaults to order grand total if empty.',
+    description:
+      'Amount received in VND. Defaults to order grand total if empty.',
     example: 450000,
   })
   amountVnd?: number;

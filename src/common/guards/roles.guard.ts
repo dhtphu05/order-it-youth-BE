@@ -30,9 +30,7 @@ export class RolesGuard implements CanActivate {
     }
 
     const userRoles = this.extractRoles(user.role, user.roles);
-    const allowed = requiredRoles.some((role) =>
-      userRoles.includes(role),
-    );
+    const allowed = requiredRoles.some((role) => userRoles.includes(role));
 
     if (!allowed) {
       throw new ForbiddenException('Insufficient permissions');
@@ -41,12 +39,11 @@ export class RolesGuard implements CanActivate {
     return true;
   }
 
-  private extractRoles(
-    role?: unknown,
-    roles?: unknown,
-  ): string[] {
+  private extractRoles(role?: unknown, roles?: unknown): string[] {
     if (Array.isArray(roles)) {
-      return roles.filter((entry): entry is string => typeof entry === 'string');
+      return roles.filter(
+        (entry): entry is string => typeof entry === 'string',
+      );
     }
 
     if (typeof role === 'string' && role.length > 0) {
