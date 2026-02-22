@@ -50,15 +50,25 @@ export class DonationsController {
     @Param('id') id: string,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
-    const buffer = await this.donationsService.getCertificate(id);
+    const fs = require('fs');
+    const path = require('path');
+    const { NotFoundException } = require('@nestjs/common');
+
+    // Path to the pre-generated certificate
+    const certPath = path.join(process.cwd(), 'public', 'certificates', `certificate-${id}.png`);
+
+    if (!fs.existsSync(certPath)) {
+      throw new NotFoundException('Certificate not found or not generated yet.');
+    }
+
+    const file = fs.createReadStream(certPath);
 
     res.set({
       'Content-Type': 'image/png',
       'Content-Disposition': `attachment; filename="certificate-${id}.png"`,
-      'Content-Length': buffer.length,
     });
 
-    return new StreamableFile(buffer);
+    return new StreamableFile(file);
   }
 }
 
