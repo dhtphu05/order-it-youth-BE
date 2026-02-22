@@ -7,7 +7,10 @@ import {
   Query,
   UseGuards,
   Delete,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { DonationsService } from './donations.service';
 import { CreateDonationDto } from './dto/create-donation.dto';
 import { DonationPaymentStatus, DonationPaymentProvider } from '@prisma/client';
@@ -21,7 +24,7 @@ import { DonationPaymentStatus, DonationPaymentProvider } from '@prisma/client';
 
 @Controller('donations')
 export class DonationsController {
-  constructor(private readonly donationsService: DonationsService) {}
+  constructor(private readonly donationsService: DonationsService) { }
 
   @Post()
   create(@Body() dto: CreateDonationDto) {
@@ -42,11 +45,26 @@ export class DonationsController {
       has_class,
     });
   }
+  @Get(':id/certificate')
+  async downloadCertificate(
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const buffer = await this.donationsService.getCertificate(id);
+
+    res.set({
+      'Content-Type': 'image/png',
+      'Content-Disposition': `attachment; filename="certificate-${id}.png"`,
+      'Content-Length': buffer.length,
+    });
+
+    return new StreamableFile(buffer);
+  }
 }
 
 @Controller('admin/donations')
 export class AdminDonationsController {
-  constructor(private readonly donationsService: DonationsService) {}
+  constructor(private readonly donationsService: DonationsService) { }
 
   @Get()
   findAll(

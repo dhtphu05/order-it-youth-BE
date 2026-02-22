@@ -8,13 +8,30 @@ import { PaymentProviderFactory } from '../payments/payment-provider.factory';
 import { CreateDonationDto } from './dto/create-donation.dto';
 import { DonationPaymentStatus, DonationPaymentProvider } from '@prisma/client';
 import { calculatePvcdPoints } from './donations.domain';
+import { generateCertificate } from '../common/utils/certificate.util';
 
 @Injectable()
 export class DonationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly paymentFactory: PaymentProviderFactory,
-  ) {}
+  ) { }
+
+  async getCertificate(id: string): Promise<Buffer> {
+    const donation = await this.prisma.donations.findUnique({
+      where: { id },
+    });
+
+    if (!donation) {
+      throw new NotFoundException('Donation not found');
+    }
+
+    if (donation.payment_status !== DonationPaymentStatus.CONFIRMED) {
+      throw new BadRequestException('Donation payment is not confirmed yet');
+    }
+
+    return generateCertificate(donation.student_name);
+  }
 
   async create(dto: CreateDonationDto) {
     try {
