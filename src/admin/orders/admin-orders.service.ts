@@ -13,6 +13,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { OrdersService } from '../../orders/orders.service';
 import { CheckoutOrderDto } from '../../orders/dto/checkout-order.dto';
+import { lockPendingPaymentOrder } from '../../orders/helpers/lock-payment-order.helper';
 import {
   AdminConfirmPaymentDto,
   AdminOrderListQueryDto,
@@ -123,6 +124,7 @@ export class AdminOrdersService {
     }
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      await lockPendingPaymentOrder(tx, order.id);
       const pendingPayment = await tx.payments.findFirst({
         where: { order_id: order.id, status: payment_status.PENDING },
         orderBy: { created_at: 'desc' },
@@ -346,6 +348,20 @@ export class AdminOrdersService {
   async cancel(code: string, dto: AdminCancelOrderDto) {
     const order = await this.loadOrder(code);
 
+    if (
+      order.order_status === OrderStatus.CANCELLED &&
+      order.stock_restored_at
+    ) {
+      return this.getByCode(code);
+    }
+
+    if (
+      order.seller_name_snapshot != null &&
+      order.payment_status === payment_status.PENDING
+    ) {
+      return this.cancelPendingPublicSale(order, dto);
+    }
+
     this.ensureTransition(
       order.order_status,
       [
@@ -389,6 +405,88 @@ export class AdminOrdersService {
     return updatedOrder;
   }
 
+  private async cancelPendingPublicSale(
+    order: { id: string; code: string },
+    dto: AdminCancelOrderDto,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const changed = await tx.orders.updateMany({
+        where: {
+          id: order.id,
+          order_status: OrderStatus.CREATED,
+          payment_status: payment_status.PENDING,
+          stock_restored_at: null,
+        },
+        data: {
+          order_status: OrderStatus.CANCELLED,
+          cancelled_at: now,
+          cancelled_reason: dto.reason,
+          stock_restored_at: now,
+        },
+      });
+      if (changed.count !== 1) {
+        throw new ConflictException({
+          error_code: 'INVALID_STATUS_TRANSITION',
+          message: 'Đơn hàng đã thay đổi. Vui lòng tải lại trước khi hủy.',
+        });
+      }
+      const items = await tx.order_items.findMany({
+        where: { order_id: order.id },
+      });
+      const quantities = new Map<string, number>();
+      for (const item of items) {
+        if (item.variant_id)
+          quantities.set(
+            item.variant_id,
+            (quantities.get(item.variant_id) ?? 0) + item.quantity,
+          );
+        else if (Array.isArray(item.component_snapshot)) {
+          for (const component of item.component_snapshot) {
+            const part = component as {
+              variant_id?: string;
+              quantity?: number;
+            };
+            if (
+              part.variant_id &&
+              Number.isInteger(part.quantity) &&
+              part.quantity! > 0
+            ) {
+              quantities.set(
+                part.variant_id,
+                (quantities.get(part.variant_id) ?? 0) +
+                  part.quantity! * item.quantity,
+              );
+            }
+          }
+        }
+      }
+      for (const [id, quantity] of quantities) {
+        await tx.product_variants.update({
+          where: { id },
+          data: { stock: { increment: quantity } },
+        });
+      }
+      await tx.audit_logs.create({
+        data: {
+          actor_user_id: null,
+          action: 'CANCEL_PENDING_SALE',
+          entity: 'ORDER',
+          entity_id: order.id,
+          details: {
+            code: order.code,
+            reason: dto.reason,
+            restored_variants: Object.fromEntries(quantities),
+          },
+        },
+      });
+      return tx.orders.findUnique({
+        where: { id: order.id },
+        include: this.orderInclude(),
+      });
+    });
+  }
+
   private async loadOrder(code: string) {
     const order = await this.prisma.orders.findUnique({ where: { code } });
     if (!order) {
@@ -422,6 +520,14 @@ export class AdminOrdersService {
     const order = await this.prisma.orders.findUnique({ where: { id } });
     if (!order) {
       throw new NotFoundException('Order not found');
+    }
+
+    if (order.seller_name_snapshot != null) {
+      throw new ConflictException({
+        error_code: 'SALE_ORDER_CANNOT_BE_DELETED',
+        message:
+          'Đơn TNV cần được giữ để đối soát. Hãy dùng thao tác hủy đơn chưa thanh toán.',
+      });
     }
 
     await this.prisma.orders.delete({ where: { id } });

@@ -7,6 +7,7 @@ import {
 import { OrderStatus, payment_status } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ConfirmPaymentDto } from './dto/confirm-payment.dto';
+import { lockPendingPaymentOrder } from '../orders/helpers/lock-payment-order.helper';
 
 @Injectable()
 export class PaymentsService {
@@ -68,6 +69,7 @@ export class PaymentsService {
     const action = force ? 'FORCE_CONFIRM_PAYMENT' : 'CONFIRM_PAYMENT';
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      await lockPendingPaymentOrder(tx, order.id);
       await tx.payments.create({
         data: {
           order_id: order.id,

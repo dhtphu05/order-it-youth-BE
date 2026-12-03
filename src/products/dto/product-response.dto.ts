@@ -91,6 +91,13 @@ export class ComboResponseDto {
   @ApiProperty({ type: 'integer' })
   list_price_vnd: number;
 
+  @ApiProperty({
+    type: 'integer',
+    description:
+      'Đơn giá combo hiện hành, bao gồm giá override và số lượng thành phần.',
+  })
+  computed_price_vnd: number;
+
   @ApiProperty({ type: 'integer' })
   amount_off_vnd: number;
 

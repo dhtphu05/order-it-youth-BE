@@ -6,7 +6,22 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix('api');
-  app.enableCors();
+  const configuredOrigins = process.env.CORS_ORIGINS?.split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  app.enableCors({
+    origin: configuredOrigins?.length
+      ? configuredOrigins
+      : [
+          'https://xuantinhnguyen.lcdkhoacntt-dut.live',
+          'https://gayquy.lcdkhoacntt-dut.live',
+          'https://api.lcdkhoacntt-dut.live',
+          'http://localhost:3000',
+          'http://localhost:5173',
+        ],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    credentials: true,
+  });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
 
   if (!(BigInt.prototype as any).toJSON) {

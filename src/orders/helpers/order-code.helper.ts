@@ -9,5 +9,5 @@ export function generateOrderCode(prefix = DEFAULT_PREFIX, length = 5): string {
     const index = randomInt(0, ALPHABET.length);
     suffix += ALPHABET[index];
   }
-  return `${prefix}-${suffix}`;
+  return prefix ? `${prefix}-${suffix}` : suffix;
 }

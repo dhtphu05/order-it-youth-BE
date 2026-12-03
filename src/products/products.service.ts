@@ -4,6 +4,7 @@ import {
   ComboResponseDto,
   ProductResponseDto,
 } from './dto/product-response.dto';
+import { calculateComboUnitPrice } from './helpers/combo-pricing.helper';
 
 @Injectable()
 export class ProductsService {
@@ -46,6 +47,7 @@ export class ProductsService {
       slug: combo.slug,
       pricing_type: combo.pricing_type,
       list_price_vnd: combo.list_price_vnd,
+      computed_price_vnd: calculateComboUnitPrice(combo),
       amount_off_vnd: combo.amount_off_vnd,
       percent_off: combo.percent_off,
       price_version: Number(combo.price_version),

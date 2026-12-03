@@ -38,6 +38,14 @@ export class OrderTeamResponseDto {
 }
 
 export class OrderResponseDto {
+  @ApiPropertyOptional({
+    type: String,
+    format: 'uuid',
+    nullable: true,
+    description: 'Người tạo đơn; để trống với dữ liệu lịch sử chưa xác định.',
+  })
+  created_by_user_id?: string | null;
+
   @ApiProperty()
   code: string;
 
