@@ -1,20 +1,22 @@
 import {
   ForbiddenException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, orders, teams } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { TeamOrderListQueryDto } from './dto/team-order-list-query.dto';
-import { OrderResponseDto } from 'src/orders/dto/order-response.dto';
+import { TeamOrderResponseDto } from './dto/team-order-response.dto';
 
 @Injectable()
 export class TeamOrdersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private toOrderResponseDto(order: orders): OrderResponseDto {
+  private toOrderResponseDto(order: Prisma.ordersGetPayload<{ include: { items: true; team: true; shipment: true } }>): TeamOrderResponseDto {
     return {
       code: order.code,
+      created_by_user_id: order.created_by_user_id,
       full_name: order.full_name,
       phone: order.phone,
       fulfillment_type: order.fulfillment_type,
@@ -28,19 +30,31 @@ export class TeamOrdersService {
       cancelled_at: order.cancelled_at ?? undefined,
       cancelled_reason: order.cancelled_reason ?? undefined,
       grand_total_vnd: order.grand_total_vnd,
-      items: (order as any).items.map((item) => ({
-        title: item.title,
+      created_at: order.created_at,
+      address: order.address,
+      note: order.note,
+      referral_code: order.team_assignment_source === 'REFERRAL' ? order.team?.code : undefined,
+      shipment: order.shipment ? {
+        status: order.shipment.status,
+        assigned_user_id: order.shipment.assigned_user_id,
+        assigned_name: order.shipment.assigned_name,
+        assigned_phone: order.shipment.assigned_phone,
+        pickup_eta: order.shipment.pickup_eta,
+        delivered_at: order.shipment.delivered_at,
+      } : null,
+      items: order.items.map((item) => ({
+        title: item.title_snapshot,
         variant_id: item.variant_id,
         combo_id: item.combo_id,
         unit_price_vnd: item.unit_price_vnd,
         quantity: item.quantity,
         line_total_vnd: item.line_total_vnd,
       })),
-      team: (order as any).team
+      team: order.team
         ? {
-            id: (order as any).team.id,
-            code: (order as any).team.code,
-            name: (order as any).team.name,
+            id: order.team.id,
+            code: order.team.code,
+            name: order.team.name,
           }
         : undefined,
     };
@@ -149,7 +163,7 @@ export class TeamOrdersService {
       throw new NotFoundException('ORDER_NOT_FOUND');
     }
 
-    if (!isAdmin && order.team_id && !teamIds.includes(order.team_id)) {
+    if (!isAdmin && (!order.team_id || !teamIds.includes(order.team_id))) {
       throw new ForbiddenException('ORDER_NOT_IN_TEAM');
     }
 
@@ -167,6 +181,11 @@ export class TeamOrdersService {
 
     if (!isAdmin && (!order.team_id || !teamIds.includes(order.team_id))) {
       throw new ForbiddenException('ORDER_NOT_IN_TEAM');
+    }
+
+    if (order.seller_name_snapshot != null) {
+      throw new ConflictException({ error_code: 'SALE_ORDER_CANNOT_BE_DELETED',
+        message: 'Đơn TNV cần được giữ để đối soát. Hãy liên hệ quản trị viên để hủy đơn chưa thanh toán.' });
     }
 
     await this.prisma.orders.delete({

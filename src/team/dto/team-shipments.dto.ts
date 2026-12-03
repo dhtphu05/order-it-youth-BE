@@ -35,6 +35,10 @@ export class TeamUnassignedShipmentsQueryDto {
 
 export class TeamMyShipmentsQueryDto {
   @IsOptional()
+  @IsString()
+  q?: string;
+
+  @IsOptional()
   @IsInt()
   @Min(1)
   @Transform(({ value }) => (value ? Number(value) : 1))

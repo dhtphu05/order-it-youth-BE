@@ -1,9 +1,10 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { OrderStatus, Prisma, shipment_status } from '@prisma/client';
+import { OrderStatus, payment_status, Prisma, shipment_status } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import {
   TeamAssignOrderDto,
@@ -22,8 +23,9 @@ export class TeamShipmentsService {
     code: string,
     teamContext: TeamContext,
     userId?: string,
+    database: Prisma.TransactionClient = this.prisma,
   ) {
-    const order = await this.prisma.orders.findUnique({
+    const order = await database.orders.findUnique({
       where: { code },
       include: { shipment: true },
     });
@@ -32,13 +34,13 @@ export class TeamShipmentsService {
       throw new NotFoundException('ORDER_NOT_FOUND');
     }
 
-    if (!order.team_id || !teamContext.teamIds.includes(order.team_id)) {
+    if (!order.team_id || (!teamContext.isAdmin && !teamContext.teamIds.includes(order.team_id))) {
       throw new ForbiddenException('ORDER_NOT_IN_TEAM');
     }
 
     let shipment = order.shipment;
     if (!shipment) {
-      shipment = await this.prisma.shipments.create({
+      shipment = await database.shipments.create({
         data: {
           order_id: order.id,
           status: shipment_status.PENDING,
@@ -56,16 +58,18 @@ export class TeamShipmentsService {
   async listUnassignedOrdersForTeams(
     teamIds: string[],
     query: TeamUnassignedShipmentsQueryDto,
+    isAdmin = false,
   ) {
     const { page = 1, limit = 20, status, q } = query;
     const skip = (page - 1) * limit;
 
-    if (teamIds.length === 0) {
+    if (teamIds.length === 0 && !isAdmin) {
       return { total: 0, page, limit, data: [] };
     }
 
     const where: Prisma.ordersWhereInput = {
-      team_id: { in: teamIds },
+      ...(isAdmin ? { team_id: { not: null } } : { team_id: { in: teamIds } }),
+      order_status: { notIn: [OrderStatus.FULFILLED, OrderStatus.CANCELLED] },
       OR: [
         // Case 1: No shipment record created yet (Implicitly PENDING & Unassigned)
         { shipment: { is: null } },
@@ -80,11 +84,11 @@ export class TeamShipmentsService {
     };
 
     if (q) {
-      where.OR = [
+      where.AND = [{ OR: [
         { code: { contains: q, mode: 'insensitive' } },
         { full_name: { contains: q, mode: 'insensitive' } },
         { phone: { contains: q, mode: 'insensitive' } },
-      ];
+      ] }];
     }
 
     const [total, orders] = await this.prisma.$transaction([
@@ -93,7 +97,7 @@ export class TeamShipmentsService {
         where,
         skip,
         take: limit,
-        include: { shipment: true },
+        include: { shipment: true, items: true, team: true },
         orderBy: { created_at: 'desc' },
       }),
     ]);
@@ -101,16 +105,25 @@ export class TeamShipmentsService {
     return { total, page, limit, data: orders };
   }
 
-  async listMyShipments(userId: string, query: TeamMyShipmentsQueryDto) {
-    const { page = 1, limit = 20, status } = query;
+  async listMyShipments(userId: string, query: TeamMyShipmentsQueryDto, teamContext: TeamContext) {
+    const { page = 1, limit = 20, status, q } = query;
     const skip = (page - 1) * limit;
 
     const where: Prisma.shipmentsWhereInput = {
       assigned_user_id: userId,
+      ...(!teamContext.isAdmin ? { order: { team_id: { in: teamContext.teamIds } } } : {}),
     };
 
     if (status) {
       where.status = status;
+    }
+
+    if (q) {
+      where.order = { ...(!teamContext.isAdmin ? { team_id: { in: teamContext.teamIds } } : {}), OR: [
+        { code: { contains: q, mode: 'insensitive' } },
+        { full_name: { contains: q, mode: 'insensitive' } },
+        { phone: { contains: q, mode: 'insensitive' } },
+      ] };
     }
 
     const [total, shipments] = await this.prisma.$transaction([
@@ -119,7 +132,7 @@ export class TeamShipmentsService {
         where,
         skip,
         take: limit,
-        include: { order: true },
+        include: { order: { include: { items: true, team: true } } },
         orderBy: { created_at: 'desc' },
       }),
     ]);
@@ -127,61 +140,97 @@ export class TeamShipmentsService {
     return { total, page, limit, data: shipments };
   }
 
-  async assignSelfToOrder(user: any, teamContext: TeamContext, code: string) {
-    const { order, shipment } = await this.findOrderAndValidate(
-      code,
-      teamContext,
-    );
+  private ensureMutable(order: { order_status: OrderStatus }, shipment: { status: shipment_status }) {
+    if (
+      order.order_status === OrderStatus.FULFILLED || order.order_status === OrderStatus.CANCELLED ||
+      shipment.status === shipment_status.DELIVERED
+    ) throw new ConflictException('DELIVERY_STATE_CHANGED');
+  }
 
-    if (shipment.assigned_user_id && shipment.assigned_user_id !== user.id) {
-      throw new ForbiddenException('ALREADY_ASSIGNED');
-    }
+  // Lock the order before changing its responsibility. Cancellation and outcomes use
+  // the same order-first write order; the shipment predicate catches a handover race.
+  private async lockShipmentState(
+    database: Prisma.TransactionClient,
+    order: { id: string; team_id: string | null; order_status: OrderStatus; payment_status: payment_status },
+    shipment: { id: string; assigned_user_id: string | null; status: shipment_status },
+    orderData: Prisma.ordersUpdateManyMutationInput = {},
+  ) {
+    const updated = await database.orders.updateMany({
+      where: {
+        id: order.id,
+        team_id: order.team_id,
+        order_status: { notIn: [OrderStatus.FULFILLED, OrderStatus.CANCELLED] },
+        shipment: { is: { id: shipment.id, assigned_user_id: shipment.assigned_user_id, status: shipment.status } },
+        AND: [{ order_status: order.order_status }, { payment_status: order.payment_status }],
+      },
+      data: { ...orderData, updated_at: new Date() },
+    });
+    if (updated.count !== 1) throw new ConflictException('DELIVERY_STATE_CHANGED');
+  }
 
-    const data: Prisma.shipmentsUpdateInput = {
-      assigned_user: { connect: { id: user.id } },
-      assigned_name: user.full_name,
-      assigned_phone: user.phone,
-    };
-
-    if (shipment.status === 'PENDING') {
-      data.status = 'ASSIGNED';
-    }
-
-    await this.prisma.shipments.update({
-      where: { id: shipment.id },
+  private async updateShipmentState(
+    database: Prisma.TransactionClient,
+    order: { id: string; team_id: string | null; order_status: OrderStatus; payment_status: payment_status },
+    shipment: { id: string; assigned_user_id: string | null; status: shipment_status },
+    data: Prisma.shipmentsUncheckedUpdateManyInput,
+    orderData: Prisma.ordersUpdateManyMutationInput = {},
+  ) {
+    await this.lockShipmentState(database, order, shipment, orderData);
+    const updated = await database.shipments.updateMany({
+      where: { id: shipment.id, order_id: order.id, assigned_user_id: shipment.assigned_user_id, status: shipment.status },
       data,
     });
+    if (updated.count !== 1) throw new ConflictException('DELIVERY_STATE_CHANGED');
+  }
 
+  private async lockStaffAssignee(database: Prisma.TransactionClient, teamId: string, assigneeUserId: string) {
+    // Keep eligibility true until commit, including a concurrent team/member
+    // removal or account-role change. This mirrors creator checkout locks.
+    const eligibleTargets = await database.$queryRaw<{ id: string }[]>`
+      SELECT m.id FROM team_members m
+      JOIN users u ON u.id = m.user_id
+      JOIN teams t ON t.id = m.team_id
+      WHERE m.team_id = ${teamId}::uuid AND m.user_id = ${assigneeUserId}::uuid
+        AND m.role IN ('STAFF', 'MANAGER') AND u.role = 'STAFF' AND t.is_active = TRUE
+      FOR SHARE OF m, u, t`;
+    if (!eligibleTargets.length) throw new ForbiddenException('ASSIGNEE_NOT_IN_TEAM');
+    const membership = await database.team_members.findFirst({
+      where: { team_id: teamId, user_id: assigneeUserId, role: { in: ['STAFF', 'MANAGER'] }, team: { is_active: true }, user: { role: 'STAFF' } },
+      include: { user: true, team: true },
+    });
+    if (!membership || membership.user.role !== 'STAFF' || !membership.team.is_active || !['STAFF', 'MANAGER'].includes(membership.role)) {
+      throw new ForbiddenException('ASSIGNEE_NOT_IN_TEAM');
+    }
+    return membership.user;
+  }
+
+  async assignSelfToOrder(user: any, teamContext: TeamContext, code: string) {
+    await this.prisma.$transaction(async (database) => {
+      const { order, shipment } = await this.findOrderAndValidate(code, teamContext, undefined, database);
+      this.ensureMutable(order, shipment);
+      if (shipment.assigned_user_id && shipment.assigned_user_id !== user.id) {
+        throw new ForbiddenException('ALREADY_ASSIGNED');
+      }
+      const assignee = teamContext.isAdmin ? user : await this.lockStaffAssignee(database, order.team_id!, user.id);
+      await this.updateShipmentState(database, order, shipment, {
+        assigned_user_id: user.id,
+        assigned_name: assignee.full_name,
+        assigned_phone: assignee.phone,
+        status: (shipment.status === shipment_status.PENDING || shipment.status === shipment_status.FAILED) ? shipment_status.ASSIGNED : shipment.status,
+      }, shipment.status === shipment_status.FAILED ? { order_status: order.payment_status === 'SUCCESS' ? OrderStatus.PAID : OrderStatus.CREATED } : {});
+    });
     return { ok: true };
   }
 
   async unassignSelf(user: any, teamContext: TeamContext, code: string) {
-    const { order, shipment } = await this.findOrderAndValidate(
-      code,
-      teamContext,
-    );
-
-    if (shipment.assigned_user_id !== user.id) {
-      throw new ForbiddenException('NOT_ASSIGNED_TO_YOU');
-    }
-
-    if (
-      shipment.status === shipment_status.DELIVERED ||
-      shipment.status === shipment_status.FAILED
-    ) {
-      throw new ForbiddenException('CANNOT_UNASSIGN_COMPLETED_SHIPMENT');
-    }
-
-    await this.prisma.shipments.update({
-      where: { id: shipment.id },
-      data: {
-        assigned_user: { disconnect: true },
-        assigned_name: null,
-        assigned_phone: null,
-        status: shipment_status.PENDING,
-      },
+    await this.prisma.$transaction(async (database) => {
+      const { order, shipment } = await this.findOrderAndValidate(code, teamContext, user.id, database);
+      this.ensureMutable(order, shipment);
+      if (shipment.status !== shipment_status.ASSIGNED && shipment.status !== shipment_status.PENDING) throw new ConflictException('DELIVERY_ALREADY_STARTED');
+      await this.updateShipmentState(database, order, shipment, {
+        assigned_user_id: null, assigned_name: null, assigned_phone: null, status: shipment_status.PENDING,
+      });
     });
-
     return { ok: true };
   }
 
@@ -191,105 +240,45 @@ export class TeamShipmentsService {
     code: string,
     dto: TeamAssignOrderDto,
   ) {
-    const { order, shipment } = await this.findOrderAndValidate(
-      code,
-      teamContext,
-    );
-
-    const role = teamContext.rolesByTeam[order.team_id!];
-    if (role !== 'MANAGER') {
-      throw new ForbiddenException('NOT_TEAM_MANAGER');
-    }
-
-    const membership = await this.prisma.team_members.findFirst({
-      where: {
-        team_id: order.team_id!,
-        user_id: dto.assigneeUserId,
-      },
-      include: {
-        user: true,
-      },
+    await this.prisma.$transaction(async (database) => {
+      const { order, shipment } = await this.findOrderAndValidate(code, teamContext, undefined, database);
+      this.ensureMutable(order, shipment);
+      if (!teamContext.isAdmin && teamContext.rolesByTeam[order.team_id!] !== 'MANAGER' &&
+        order.created_by_user_id !== user.id && shipment.assigned_user_id !== user.id) {
+        throw new ForbiddenException('CANNOT_REASSIGN_ORDER');
+      }
+      const assignee = await this.lockStaffAssignee(database, order.team_id!, dto.assigneeUserId);
+      await this.updateShipmentState(database, order, shipment, {
+        assigned_user_id: dto.assigneeUserId,
+        assigned_name: assignee.full_name,
+        assigned_phone: assignee.phone,
+        status: (shipment.status === shipment_status.PENDING || shipment.status === shipment_status.FAILED) ? shipment_status.ASSIGNED : shipment.status,
+        ...(dto.pickupEta ? { pickup_eta: dto.pickupEta } : {}),
+      }, shipment.status === shipment_status.FAILED ? { order_status: order.payment_status === 'SUCCESS' ? OrderStatus.PAID : OrderStatus.CREATED } : {});
     });
-
-    if (!membership) {
-      throw new ForbiddenException('ASSIGNEE_NOT_IN_TEAM');
-    }
-
-    const data: Prisma.shipmentsUpdateInput = {
-      assigned_user: { connect: { id: dto.assigneeUserId } },
-      assigned_name: membership.user.full_name,
-      assigned_phone: membership.user.phone,
-    };
-
-    if (dto.pickupEta) {
-      data.pickup_eta = dto.pickupEta;
-    }
-
-    if (shipment.status === 'PENDING') {
-      data.status = 'ASSIGNED';
-    }
-
-    await this.prisma.shipments.update({
-      where: { id: shipment.id },
-      data,
-    });
-
     return { ok: true };
   }
 
-  async startDelivery(
-    user: any,
-    teamContext: TeamContext,
-    code: string,
-    dto: TeamStartDeliveryDto,
-  ) {
-    const { shipment } = await this.findOrderAndValidate(
-      code,
-      teamContext,
-      user.id,
-    );
-
-    const data: Prisma.shipmentsUpdateInput = {
-      status: 'IN_TRANSIT',
-    };
-
-    if (dto.pickupEta) {
-      data.pickup_eta = dto.pickupEta;
-    }
-
-    await this.prisma.shipments.update({
-      where: { id: shipment.id },
-      data,
+  async startDelivery(user: any, teamContext: TeamContext, code: string, dto: TeamStartDeliveryDto) {
+    await this.prisma.$transaction(async (database) => {
+      const { order, shipment } = await this.findOrderAndValidate(code, teamContext, user.id, database);
+      this.ensureMutable(order, shipment);
+      if (shipment.status !== shipment_status.ASSIGNED) throw new ConflictException('DELIVERY_STATE_CHANGED');
+      await this.updateShipmentState(database, order, shipment, {
+        status: shipment_status.IN_TRANSIT,
+        ...(dto.pickupEta ? { pickup_eta: dto.pickupEta } : {}),
+      });
     });
-
     return { ok: true };
   }
 
   async markDelivered(user: any, teamContext: TeamContext, code: string) {
-    const { order, shipment } = await this.findOrderAndValidate(
-      code,
-      teamContext,
-      user.id,
+    const completedAt = new Date();
+    return this.recordDeliveryOutcome(
+      user.id, teamContext, code,
+      { order_status: OrderStatus.FULFILLED, fulfilled_at: completedAt },
+      { status: shipment_status.DELIVERED, delivered_at: completedAt },
     );
-
-    await this.prisma.$transaction([
-      this.prisma.shipments.update({
-        where: { id: shipment.id },
-        data: {
-          status: 'DELIVERED',
-          delivered_at: new Date(),
-        },
-      }),
-      this.prisma.orders.update({
-        where: { id: order.id },
-        data: {
-          order_status: OrderStatus.FULFILLED,
-          fulfilled_at: new Date(),
-        },
-      }),
-    ]);
-
-    return { ok: true };
   }
 
   async markFailed(
@@ -298,90 +287,63 @@ export class TeamShipmentsService {
     code: string,
     dto: TeamMarkFailedDto,
   ) {
-    const { order, shipment } = await this.findOrderAndValidate(
-      code,
-      teamContext,
-      user.id,
+    return this.recordDeliveryOutcome(
+      user.id, teamContext, code,
+      {
+        order_status: OrderStatus.DELIVERY_FAILED,
+        delivery_attempts: { increment: 1 },
+        delivery_failed_at: new Date(),
+        delivery_failed_reason: dto.reason,
+      },
+      { status: shipment_status.FAILED },
     );
+  }
 
-    await this.prisma.$transaction([
-      this.prisma.shipments.update({
-        where: { id: shipment.id },
-        data: {
-          status: 'FAILED',
+  private async recordDeliveryOutcome(
+    userId: string,
+    teamContext: TeamContext,
+    code: string,
+    orderData: Prisma.ordersUpdateManyMutationInput,
+    shipmentData: Prisma.shipmentsUpdateManyMutationInput,
+  ) {
+    await this.prisma.$transaction(async (database) => {
+      const { order, shipment } = await this.findOrderAndValidate(code, teamContext, userId, database);
+      if (
+        order.order_status === OrderStatus.FULFILLED ||
+        order.order_status === OrderStatus.CANCELLED ||
+        shipment.status !== shipment_status.IN_TRANSIT
+      ) {
+        throw new ConflictException('DELIVERY_STATE_CHANGED');
+      }
+
+      const updatedOrder = await database.orders.updateMany({
+        where: {
+          id: order.id,
+          team_id: order.team_id,
+          order_status: { notIn: [OrderStatus.FULFILLED, OrderStatus.CANCELLED] },
+          shipment: { is: { id: shipment.id, assigned_user_id: userId, status: shipment_status.IN_TRANSIT } },
         },
-      }),
-      this.prisma.orders.update({
-        where: { id: order.id },
-        data: {
-          order_status: OrderStatus.DELIVERY_FAILED,
-          delivery_attempts: {
-            increment: 1,
-          },
-          delivery_failed_at: new Date(),
-          delivery_failed_reason: dto.reason,
+        data: orderData,
+      });
+      if (updatedOrder.count !== 1) throw new ConflictException('DELIVERY_STATE_CHANGED');
+
+      const updatedShipment = await database.shipments.updateMany({
+        where: {
+          id: shipment.id,
+          order_id: order.id,
+          assigned_user_id: userId,
+          status: shipment_status.IN_TRANSIT,
         },
-      }),
-    ]);
+        data: shipmentData,
+      });
+      if (updatedShipment.count !== 1) throw new ConflictException('DELIVERY_STATE_CHANGED');
+    });
 
     return { ok: true };
   }
 
-  async publicAssignShipper(code: string, shipperId: string) {
-    // 1. Find Order
-    const order = await this.prisma.orders.findUnique({
-      where: { code },
-      include: { shipment: true },
-    });
-
-    if (!order) {
-      throw new NotFoundException('ORDER_NOT_FOUND');
-    }
-
-    if (!order.team_id) {
-      // Cannot assign if order is not linked to a team
-      throw new ForbiddenException('ORDER_HAS_NO_TEAM');
-    }
-
-    // 2. Validate Shipper is in Team
-    const membership = await this.prisma.team_members.findFirst({
-      where: {
-        team_id: order.team_id,
-        user_id: shipperId,
-      },
-      include: { user: true },
-    });
-
-    if (!membership) {
-      throw new ForbiddenException('SHIPPER_NOT_IN_TEAM');
-    }
-
-    // 3. Create or Update Shipment
-    let shipment = order.shipment;
-    if (!shipment) {
-      shipment = await this.prisma.shipments.create({
-        data: {
-          order_id: order.id,
-          status: shipment_status.ASSIGNED,
-          assigned_user_id: shipperId,
-          assigned_name: membership.user.full_name,
-          assigned_phone: membership.user.phone,
-        },
-      });
-    } else {
-      // If shipment exists, update assignment (even if already assigned? Public implies flexible init)
-      // User requested "quick order" flow, so assuming re-assignment or initial assignment is allowed.
-      await this.prisma.shipments.update({
-        where: { id: shipment.id },
-        data: {
-          status: shipment_status.ASSIGNED,
-          assigned_user_id: shipperId,
-          assigned_name: membership.user.full_name,
-          assigned_phone: membership.user.phone,
-        },
-      });
-    }
-
-    return { ok: true, shipment_id: shipment.id };
+  async publicAssignShipper(user: any, teamContext: TeamContext, code: string, assigneeUserId: string) {
+    // Keep the legacy request shape, but require the same authenticated policy.
+    return this.assignOrderToUserAsManager(user, teamContext, code, { assigneeUserId });
   }
 }
