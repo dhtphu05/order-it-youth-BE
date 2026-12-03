@@ -23,7 +23,7 @@ import { JwtAuthGuard } from './jwt-auth.guard';
           '7d') as JwtSignOptions['expiresIn'];
 
         return {
-          secret: config.get<string>('JWT_SECRET') || 'dev-secret',
+          secret: config.getOrThrow<string>('JWT_SECRET'),
           signOptions: { expiresIn },
         };
       },

@@ -1,9 +1,10 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
-import { users, user_role } from '@prisma/client';
+import { users } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { JwtPayload } from './jwt.strategy';
+import { normalizeAccountRole } from './authenticated-user';
 
 export type SafeUser = Omit<users, 'password_hash'>;
 
@@ -16,7 +17,7 @@ export class AuthService {
 
   private sanitizeUser(user: users): SafeUser {
     const { password_hash, ...rest } = user;
-    return rest;
+    return { ...rest, role: normalizeAccountRole(user.role) };
   }
 
   async validateUser(

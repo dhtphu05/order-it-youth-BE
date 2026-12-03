@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -113,9 +114,11 @@ export class AdminAddTeamMemberDto {
   @IsString()
   @IsNotEmpty()
   @MaxLength(30)
+  @IsIn(['STAFF', 'MANAGER'])
   @ApiProperty({
-    description: 'Role of the user inside the team (e.g. MANAGER, SHIPPER).',
-    example: 'MANAGER',
+    description: 'Membership role inside the team. Staff also handle assigned deliveries.',
+    enum: ['STAFF', 'MANAGER'],
+    example: 'STAFF',
   })
   role: string;
 }
@@ -140,7 +143,7 @@ export class AdminTeamMemberDto {
 
   @ApiPropertyOptional({
     description: 'Email loaded from the user profile.',
-    example: 'shipper@example.com',
+    example: 'staff@example.com',
   })
   email?: string;
 }
