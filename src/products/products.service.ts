@@ -19,6 +19,7 @@ export class ProductsService {
     return products.map((product) => ({
       id: product.id,
       name: product.name,
+      image_url: product.image_url,
       description: product.description,
       is_donation_item: product.is_donation_item,
       variants: product.variants.map((variant) => ({
@@ -39,11 +40,12 @@ export class ProductsService {
       include: { components: { include: { variant: true } } },
       orderBy: { name: 'asc' },
     });
-    console.log(combos);
-
     return combos.map((combo) => ({
       id: combo.id,
       name: combo.name,
+      image_url: combo.cover_image_url,
+      cover_image_url: combo.cover_image_url,
+      stock: this.comboStock(combo.components),
       slug: combo.slug,
       pricing_type: combo.pricing_type,
       list_price_vnd: combo.list_price_vnd,
@@ -53,6 +55,7 @@ export class ProductsService {
       price_version: Number(combo.price_version),
       components: combo.components.map((component) => ({
         quantity: component.quantity,
+        unit_price_override_vnd: component.unit_price_override_vnd,
         variant: {
           id: component.variant.id,
           sku: component.variant.sku,
@@ -60,8 +63,30 @@ export class ProductsService {
           option2: component.variant.option2,
           price_vnd: component.variant.price_vnd,
           price_version: Number(component.variant.price_version),
+          stock: component.variant.stock,
         },
       })),
     }));
+  }
+
+  private comboStock(
+    components: { quantity: number; variant: { id: string; stock: number } }[],
+  ) {
+    const requirements = new Map<string, { quantity: number; stock: number }>();
+    for (const { quantity, variant } of components) {
+      requirements.set(variant.id, {
+        quantity: quantity + (requirements.get(variant.id)?.quantity ?? 0),
+        stock: variant.stock,
+      });
+    }
+    if (!requirements.size) return 0;
+    return Math.max(
+      0,
+      Math.min(
+        ...Array.from(requirements.values(), ({ stock, quantity }) =>
+          quantity > 0 ? Math.floor(stock / quantity) : 0,
+        ),
+      ),
+    );
   }
 }

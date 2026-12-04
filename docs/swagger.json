@@ -1,6 +1,30 @@
 {
   "openapi": "3.0.0",
   "paths": {
+    "/api/auth/login": {
+      "post": {
+        "operationId": "AuthController_login",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "HealthController_ping",
@@ -100,6 +124,16 @@
               }
             }
           },
+          "401": {
+            "description": "Cần đăng nhập để xác định người tạo và phụ trách đơn.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
           "409": {
             "description": "IDEMPOTENCY_IN_PROGRESS or PRICE_CHANGED",
             "content": {
@@ -111,7 +145,12 @@
             }
           }
         },
-        "summary": "Khởi tạo checkout công khai",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tạo đơn và giao trách nhiệm cho nhân viên đang đăng nhập",
         "tags": [
           "Orders"
         ]
@@ -163,6 +202,30 @@
           }
         },
         "summary": "Lấy thông tin thanh toán VietQR",
+        "tags": [
+          "Orders"
+        ]
+      }
+    },
+    "/api/orders/{code}/payment-qr.png": {
+      "get": {
+        "operationId": "OrdersController_getPaymentQr",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Tạo ảnh PNG VietQR từ số tiền và nội dung của đơn đã lưu",
         "tags": [
           "Orders"
         ]
@@ -233,6 +296,45 @@
         "summary": "Confirm payment manually",
         "tags": [
           "Admin – Payments"
+        ]
+      }
+    },
+    "/api/payment/create": {
+      "post": {
+        "operationId": "PayOSController_createPaymentLink",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePaymentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Payment link created successfully"
+          }
+        },
+        "summary": "Create a PayOS payment link",
+        "tags": [
+          "PayOS Payment"
+        ]
+      }
+    },
+    "/api/payment/webhook": {
+      "post": {
+        "operationId": "PayOSController_handleWebhook",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PayOS Payment"
         ]
       }
     },
@@ -922,6 +1024,102 @@
         ]
       }
     },
+    "/api/admin/statistics/overall": {
+      "get": {
+        "operationId": "AdminStatisticsController_getOverallStats",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get overall statistics (Revenue, Orders)",
+        "tags": [
+          "Admin Statistics"
+        ]
+      }
+    },
+    "/api/admin/statistics/teams": {
+      "get": {
+        "operationId": "AdminStatisticsController_getTeamStats",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get statistics breakdown by team",
+        "tags": [
+          "Admin Statistics"
+        ]
+      }
+    },
+    "/api/admin/statistics/daily": {
+      "get": {
+        "operationId": "AdminStatisticsController_getDailyStats",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get daily statistics (revenue, total orders)",
+        "tags": [
+          "Admin Statistics"
+        ]
+      }
+    },
     "/api/admin/orders": {
       "get": {
         "description": "Get a paginated list of orders with filters for payment status, fulfillment type, search keyword and date range.",
@@ -1443,6 +1641,1580 @@
           "Admin – Orders"
         ]
       }
+    },
+    "/api/admin/orders/{id}": {
+      "delete": {
+        "description": "Permanently delete an order and its associated data (items, payments, shipments).",
+        "operationId": "AdminOrdersController_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Order UUID to delete.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Order deleted."
+          },
+          "404": {
+            "description": "Order not found."
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Delete order",
+        "tags": [
+          "Admin – Orders"
+        ]
+      }
+    },
+    "/api/admin/teams": {
+      "get": {
+        "description": "Paginated list of teams with optional keyword search and isActive filter.",
+        "operationId": "AdminTeamsController_list",
+        "parameters": [
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "Keyword to match against team name or code.",
+            "schema": {
+              "example": "Alpha",
+              "type": "string"
+            }
+          },
+          {
+            "name": "isActive",
+            "required": false,
+            "in": "query",
+            "description": "Filter by active status.",
+            "schema": {
+              "example": true,
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Items per page (default 20).",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (default 1).",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated teams returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer",
+                      "example": 1
+                    },
+                    "page": {
+                      "type": "integer",
+                      "example": 1
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "example": 20
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AdminTeamResponseDto"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "List teams",
+        "tags": [
+          "Admin – Teams"
+        ]
+      },
+      "post": {
+        "description": "Create a new admin-managed team.",
+        "operationId": "AdminTeamsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminCreateTeamDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Team created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTeamResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "TEAM_CODE_TAKEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Create a team",
+        "tags": [
+          "Admin – Teams"
+        ]
+      }
+    },
+    "/api/admin/teams/{id}": {
+      "get": {
+        "description": "Return a single team with members.",
+        "operationId": "AdminTeamsController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Team ID (UUID).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Team found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTeamResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TEAM_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Get a team",
+        "tags": [
+          "Admin – Teams"
+        ]
+      },
+      "patch": {
+        "description": "Update team metadata or active flag.",
+        "operationId": "AdminTeamsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Team ID (UUID).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminUpdateTeamDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Team updated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTeamResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TEAM_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Update a team",
+        "tags": [
+          "Admin – Teams"
+        ]
+      },
+      "delete": {
+        "description": "Soft-disable a team by setting isActive = false.",
+        "operationId": "AdminTeamsController_disable",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Team ID (UUID).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Team disabled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "example": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TEAM_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Disable a team",
+        "tags": [
+          "Admin – Teams"
+        ]
+      }
+    },
+    "/api/admin/teams/{id}/members": {
+      "post": {
+        "description": "Link a user to the team with a role.",
+        "operationId": "AdminTeamsController_addMember",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Team ID (UUID).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminAddTeamMemberDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Member added.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTeamResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ALREADY_TEAM_MEMBER",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Add a team member",
+        "tags": [
+          "Admin – Teams"
+        ]
+      }
+    },
+    "/api/admin/teams/{id}/members/{memberId}": {
+      "delete": {
+        "description": "Detach a user from the specified team.",
+        "operationId": "AdminTeamsController_removeMember",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Team ID (UUID).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "memberId",
+            "required": true,
+            "in": "path",
+            "description": "Team member ID (UUID).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Member removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "example": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TEAM_MEMBER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Remove a team member",
+        "tags": [
+          "Admin – Teams"
+        ]
+      }
+    },
+    "/api/admin/users": {
+      "get": {
+        "operationId": "AdminUsersController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin – Users"
+        ]
+      },
+      "post": {
+        "operationId": "AdminUsersController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminCreateUserDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin – Users"
+        ]
+      }
+    },
+    "/api/admin/users/{id}": {
+      "get": {
+        "operationId": "AdminUsersController_getOne",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin – Users"
+        ]
+      },
+      "patch": {
+        "operationId": "AdminUsersController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminUpdateUserDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin – Users"
+        ]
+      }
+    },
+    "/api/team/shipments/unassigned": {
+      "get": {
+        "operationId": "TeamShipmentsController_listUnassigned",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "TeamShipments"
+        ]
+      }
+    },
+    "/api/team/my-shipments": {
+      "get": {
+        "operationId": "TeamShipmentsController_listMyShipments",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "TeamShipments"
+        ]
+      }
+    },
+    "/api/team/orders/{code}/assign-self": {
+      "post": {
+        "operationId": "TeamShipmentsController_assignSelf",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "TeamShipments"
+        ]
+      }
+    },
+    "/api/team/orders/{code}/unassign-self": {
+      "post": {
+        "operationId": "TeamShipmentsController_unassignSelf",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "TeamShipments"
+        ]
+      }
+    },
+    "/api/team/orders/{code}/assign": {
+      "post": {
+        "operationId": "TeamShipmentsController_assignToUser",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamAssignOrderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "TeamShipments"
+        ]
+      }
+    },
+    "/api/team/orders/{code}/start-delivery": {
+      "post": {
+        "operationId": "TeamShipmentsController_startDelivery",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamStartDeliveryDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "TeamShipments"
+        ]
+      }
+    },
+    "/api/team/orders/{code}/mark-delivered": {
+      "post": {
+        "operationId": "TeamShipmentsController_markDelivered",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "TeamShipments"
+        ]
+      }
+    },
+    "/api/team/orders/{code}/mark-failed": {
+      "post": {
+        "operationId": "TeamShipmentsController_markFailed",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamMarkFailedDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "TeamShipments"
+        ]
+      }
+    },
+    "/api/team/orders": {
+      "get": {
+        "operationId": "TeamOrdersController_listOrders",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "TeamOrders"
+        ]
+      }
+    },
+    "/api/team/orders/{code}": {
+      "get": {
+        "operationId": "TeamOrdersController_getOrder",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "TeamOrders"
+        ]
+      },
+      "delete": {
+        "operationId": "TeamOrdersController_deleteOrder",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "TeamOrders"
+        ]
+      }
+    },
+    "/api/team/statistics": {
+      "get": {
+        "operationId": "TeamStatisticsController_getMyTeamStats",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get statistics for my teams",
+        "tags": [
+          "Team Statistics"
+        ]
+      }
+    },
+    "/api/team/statistics/shipments": {
+      "get": {
+        "operationId": "TeamStatisticsController_getMyTeamShipmentStats",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get shipment statistics for my teams",
+        "tags": [
+          "Team Statistics"
+        ]
+      }
+    },
+    "/api/team/statistics/daily": {
+      "get": {
+        "operationId": "TeamStatisticsController_getTeamDailyStats",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get daily statistics for my teams",
+        "tags": [
+          "Team Statistics"
+        ]
+      }
+    },
+    "/api/public/shipments/assign": {
+      "post": {
+        "operationId": "PublicShipmentsController_assignShipper",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicAssignShipperDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Chuyển người phụ trách (đường dẫn tương thích, yêu cầu đăng nhập)",
+        "tags": [
+          "public-shipments"
+        ]
+      }
+    },
+    "/api/public/teams": {
+      "get": {
+        "operationId": "PublicTeamsController_listTeams",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List all active teams",
+        "tags": [
+          "public-teams"
+        ]
+      }
+    },
+    "/api/public/teams/{code}/members": {
+      "get": {
+        "operationId": "PublicTeamsController_listTeamMembers",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List members of a specific team by code",
+        "tags": [
+          "public-teams"
+        ]
+      }
+    },
+    "/api/donations": {
+      "post": {
+        "operationId": "DonationsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDonationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Donations"
+        ]
+      },
+      "get": {
+        "operationId": "DonationsController_search",
+        "parameters": [
+          {
+            "name": "mssv",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "has_class",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Donations"
+        ]
+      }
+    },
+    "/api/donations/{id}/certificate": {
+      "get": {
+        "operationId": "DonationsController_downloadCertificate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Donations"
+        ]
+      }
+    },
+    "/api/admin/donations": {
+      "get": {
+        "operationId": "AdminDonationsController_findAll",
+        "parameters": [
+          {
+            "name": "mssv",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "provider",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "VIETQR",
+                "PAYOS"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "CONFIRMED",
+                "FAILED"
+              ]
+            }
+          },
+          {
+            "name": "startDate",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "2026-12-04",
+              "type": "string"
+            }
+          },
+          {
+            "name": "endDate",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "2026-12-04",
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "AdminDonations"
+        ]
+      }
+    },
+    "/api/admin/donations/{id}/confirm": {
+      "post": {
+        "operationId": "AdminDonationsController_confirm",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "AdminDonations"
+        ]
+      }
+    },
+    "/api/admin/donations/{id}": {
+      "delete": {
+        "operationId": "AdminDonationsController_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "AdminDonations"
+        ]
+      }
+    },
+    "/api/payments/payos/webhook": {
+      "post": {
+        "operationId": "PaymentsWebhookController_handlePayOSWebhook",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PaymentsWebhook"
+        ]
+      }
+    },
+    "/api/public/sales/checkout": {
+      "post": {
+        "operationId": "PublicSalesController_checkout",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicSaleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicSaleResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "TNV tạo đơn bằng mã bán hàng, không cần đăng nhập",
+        "tags": [
+          "Public volunteer sales"
+        ]
+      }
+    },
+    "/api/admin/sale-credentials": {
+      "get": {
+        "operationId": "AdminSaleCredentialsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleCredentialListDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin sale credentials"
+        ]
+      }
+    },
+    "/api/admin/sale-credentials/{memberId}/rotate": {
+      "post": {
+        "operationId": "AdminSaleCredentialsController_rotate",
+        "parameters": [
+          {
+            "name": "memberId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedSaleCodeDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin sale credentials"
+        ]
+      }
+    },
+    "/api/admin/sale-credentials/{memberId}": {
+      "delete": {
+        "operationId": "AdminSaleCredentialsController_revoke",
+        "parameters": [
+          {
+            "name": "memberId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokedSaleCodeDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin sale credentials"
+        ]
+      }
+    },
+    "/api/campaigns/2027/donations/config": {
+      "get": {
+        "operationId": "CampaignDonationsController_getConfig",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Check whether the 2027 campaign accepts donations",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
+    "/api/campaigns/2027/donations/ledger": {
+      "get": {
+        "description": "Defaults to page 1 with 10 donations per page.",
+        "operationId": "CampaignDonationsController_getLedger",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List confirmed 2027 donations anonymously",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
+    "/api/campaigns/2027/donations": {
+      "post": {
+        "operationId": "CampaignDonationsController_create",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "UUID v4 kept for retries of this request",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCampaignDonationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a pending 2027 donation and generate VietQR details",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
+    "/api/campaigns/2027/donations/{id}": {
+      "get": {
+        "operationId": "CampaignDonationsController_getStatus",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "Bearer <private receipt status token>",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Read the payment status using the private receipt token",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
+    "/api/admin/campaigns/2027/donations": {
+      "get": {
+        "operationId": "AdminCampaignDonationsController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "CONFIRMED"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 120,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "List 2027 donations for reconciliation",
+        "tags": [
+          "Admin – Campaign 2027 Donations"
+        ]
+      }
+    },
+    "/api/admin/campaigns/2027/donations/{id}/confirm": {
+      "post": {
+        "operationId": "AdminCampaignDonationsController_confirm",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmCampaignDonationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Confirm an exact transfer verified by a campaign administrator",
+        "tags": [
+          "Admin – Campaign 2027 Donations"
+        ]
+      }
     }
   },
   "info": {
@@ -1462,6 +3234,24 @@
       }
     },
     "schemas": {
+      "LoginDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "user@example.com"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 6,
+            "example": "hunter2"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
+      },
       "ProductVariantDto": {
         "type": "object",
         "properties": {
@@ -1473,11 +3263,11 @@
             "type": "string"
           },
           "option1": {
-            "type": "object",
+            "type": "string",
             "nullable": true
           },
           "option2": {
-            "type": "object",
+            "type": "string",
             "nullable": true
           },
           "price_vnd": {
@@ -1510,7 +3300,11 @@
             "type": "string"
           },
           "description": {
-            "type": "object",
+            "type": "string",
+            "nullable": true
+          },
+          "image_url": {
+            "type": "string",
             "nullable": true
           },
           "is_donation_item": {
@@ -1526,6 +3320,7 @@
         "required": [
           "id",
           "name",
+          "image_url",
           "is_donation_item",
           "variants"
         ]
@@ -1541,11 +3336,11 @@
             "type": "string"
           },
           "option1": {
-            "type": "object",
+            "type": "string",
             "nullable": true
           },
           "option2": {
-            "type": "object",
+            "type": "string",
             "nullable": true
           },
           "price_vnd": {
@@ -1554,13 +3349,17 @@
           "price_version": {
             "type": "integer",
             "format": "int64"
+          },
+          "stock": {
+            "type": "integer"
           }
         },
         "required": [
           "id",
           "sku",
           "price_vnd",
-          "price_version"
+          "price_version",
+          "stock"
         ]
       },
       "ComboComponentDto": {
@@ -1571,11 +3370,16 @@
           },
           "quantity": {
             "type": "integer"
+          },
+          "unit_price_override_vnd": {
+            "type": "integer",
+            "nullable": true
           }
         },
         "required": [
           "variant",
-          "quantity"
+          "quantity",
+          "unit_price_override_vnd"
         ]
       },
       "ComboResponseDto": {
@@ -1587,6 +3391,18 @@
           },
           "name": {
             "type": "string"
+          },
+          "image_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "cover_image_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "stock": {
+            "type": "integer",
+            "minimum": 0
           },
           "slug": {
             "type": "string"
@@ -1602,6 +3418,10 @@
           },
           "list_price_vnd": {
             "type": "integer"
+          },
+          "computed_price_vnd": {
+            "type": "integer",
+            "description": "Đơn giá combo hiện hành, bao gồm giá override và số lượng thành phần."
           },
           "amount_off_vnd": {
             "type": "integer"
@@ -1623,9 +3443,13 @@
         "required": [
           "id",
           "name",
+          "image_url",
+          "cover_image_url",
+          "stock",
           "slug",
           "pricing_type",
           "list_price_vnd",
+          "computed_price_vnd",
           "amount_off_vnd",
           "percent_off",
           "price_version",
@@ -1709,6 +3533,10 @@
             "deprecated": true,
             "example": "SUMMER2024"
           },
+          "team_ref_code": {
+            "type": "string",
+            "description": "Optional referral code that associates the order with a specific team."
+          },
           "idem_scope": {
             "type": "string",
             "description": "Scope để đảm bảo idempotent (ví dụ checkout:session-abc)."
@@ -1726,11 +3554,28 @@
           }
         },
         "required": [
-          "full_name",
-          "phone",
           "idem_scope",
           "idem_key",
           "items"
+        ]
+      },
+      "OrderTeamResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name"
         ]
       },
       "OrderItemResponseDto": {
@@ -1769,6 +3614,12 @@
       "OrderResponseDto": {
         "type": "object",
         "properties": {
+          "created_by_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "description": "Người tạo đơn; để trống với dữ liệu lịch sử chưa xác định."
+          },
           "code": {
             "type": "string"
           },
@@ -1846,6 +3697,9 @@
           "grand_total_vnd": {
             "type": "integer"
           },
+          "team": {
+            "$ref": "#/components/schemas/OrderTeamResponseDto"
+          },
           "items": {
             "type": "array",
             "items": {
@@ -1891,23 +3745,22 @@
       "PaymentIntentBankDto": {
         "type": "object",
         "properties": {
-          "code": {
-            "type": "string"
+          "bank_code": {
+            "type": "string",
+            "description": "Mã ngân hàng nhận chuyển khoản"
           },
-          "name": {
-            "type": "string"
-          },
-          "account_number": {
-            "type": "string"
+          "account_no": {
+            "type": "string",
+            "description": "Số tài khoản nhận chuyển khoản"
           },
           "account_name": {
-            "type": "string"
+            "type": "string",
+            "description": "Chủ tài khoản nhận chuyển khoản"
           }
         },
         "required": [
-          "code",
-          "name",
-          "account_number",
+          "bank_code",
+          "account_no",
           "account_name"
         ]
       },
@@ -1926,6 +3779,26 @@
               "REFUNDED"
             ]
           },
+          "order_status": {
+            "type": "string",
+            "enum": [
+              "CREATED",
+              "PAID",
+              "FULFILLING",
+              "DELIVERY_FAILED",
+              "FULFILLED",
+              "CANCELLED"
+            ]
+          },
+          "is_public_sale": {
+            "type": "boolean"
+          },
+          "qr_image_url": {
+            "type": "string"
+          },
+          "qr_download_url": {
+            "type": "string"
+          },
           "amount_vnd": {
             "type": "integer"
           },
@@ -1939,6 +3812,8 @@
         "required": [
           "order_code",
           "payment_status",
+          "order_status",
+          "is_public_sale",
           "amount_vnd",
           "transfer_content",
           "bank"
@@ -2024,6 +3899,51 @@
           "ok",
           "order_code",
           "payment_status"
+        ]
+      },
+      "CreatePaymentDto": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number"
+          },
+          "description": {
+            "type": "string"
+          },
+          "returnUrl": {
+            "type": "string"
+          },
+          "cancelUrl": {
+            "type": "string"
+          },
+          "orderCode": {
+            "type": "number"
+          },
+          "buyerName": {
+            "type": "string"
+          },
+          "buyerEmail": {
+            "type": "string"
+          },
+          "buyerPhone": {
+            "type": "string"
+          },
+          "buyerAddress": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "amount",
+          "description",
+          "returnUrl",
+          "cancelUrl",
+          "orderCode"
         ]
       },
       "ManualCreateBankTransactionDto": {
@@ -2370,23 +4290,23 @@
         "properties": {
           "amountVnd": {
             "type": "number",
-            "description": "Amount received in VND.",
+            "description": "Amount received in VND. Defaults to order grand total if empty.",
             "example": 450000
           },
           "transactionId": {
             "type": "string",
-            "description": "Unique transaction reference code.",
+            "description": "Unique transaction reference code. Auto-generated if empty.",
             "example": "VCB240101123456"
           },
           "force": {
             "type": "boolean",
-            "description": "Force confirm even when amount mismatch.",
+            "description": "Force confirm even when amount mismatch. Defaults to false.",
             "example": false
           },
           "paidAt": {
             "format": "date-time",
             "type": "string",
-            "description": "Timestamp when payment was made.",
+            "description": "Timestamp when payment was made. Defaults to current time.",
             "example": "2026-01-15T09:30:00+07:00"
           },
           "providerPayload": {
@@ -2397,10 +4317,7 @@
               }
             ]
           }
-        },
-        "required": [
-          "amountVnd"
-        ]
+        }
       },
       "AdminStartFulfilmentDto": {
         "type": "object",
@@ -2472,6 +4389,431 @@
         },
         "required": [
           "reason"
+        ]
+      },
+      "AdminTeamMemberDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Team member ID.",
+            "format": "uuid"
+          },
+          "userId": {
+            "type": "string",
+            "description": "User ID associated with this membership.",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "description": "Role inside the team."
+          },
+          "fullName": {
+            "type": "string",
+            "description": "Full name loaded from the user profile."
+          },
+          "email": {
+            "type": "string",
+            "description": "Email loaded from the user profile.",
+            "example": "staff@example.com"
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "role"
+        ]
+      },
+      "AdminTeamResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Team ID.",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "Team name."
+          },
+          "code": {
+            "type": "string",
+            "description": "Unique team code."
+          },
+          "isActive": {
+            "type": "boolean",
+            "description": "Whether the team is active."
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "ISO timestamp when the team was created.",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "ISO timestamp when the team was last updated.",
+            "format": "date-time"
+          },
+          "members": {
+            "description": "Team member list with user info.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminTeamMemberDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "code",
+          "isActive",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "AdminCreateTeamDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Display name of the team.",
+            "example": "Central Fulfilment Team"
+          },
+          "code": {
+            "type": "string",
+            "description": "Unique referral or team code.",
+            "example": "TEAM-CENTRAL"
+          },
+          "isActive": {
+            "type": "boolean",
+            "description": "Whether the team is currently active.",
+            "example": true
+          }
+        },
+        "required": [
+          "name",
+          "code"
+        ]
+      },
+      "AdminUpdateTeamDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Updated team name.",
+            "example": "Fulfilment Squad"
+          },
+          "code": {
+            "type": "string",
+            "description": "Updated team code.",
+            "example": "TEAM-SOUTH"
+          },
+          "isActive": {
+            "type": "boolean",
+            "description": "Updated active flag.",
+            "example": false
+          }
+        }
+      },
+      "AdminAddTeamMemberDto": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "User ID (UUID) to add to the team.",
+            "example": "7e23c950-b7d2-4ce9-916d-a1d1dbf8a3c6",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "description": "Membership role inside the team. Staff also handle assigned deliveries.",
+            "enum": [
+              "STAFF",
+              "MANAGER"
+            ],
+            "example": "STAFF"
+          }
+        },
+        "required": [
+          "userId",
+          "role"
+        ]
+      },
+      "AdminCreateUserDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AdminUpdateUserDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "TeamAssignOrderDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "TeamStartDeliveryDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "TeamMarkFailedDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PublicAssignShipperDto": {
+        "type": "object",
+        "properties": {
+          "order_code": {
+            "type": "string"
+          },
+          "shipper_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_code",
+          "shipper_id"
+        ]
+      },
+      "CreateDonationDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PublicSaleDto": {
+        "type": "object",
+        "properties": {
+          "customer_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "seller_code": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 5,
+            "pattern": "^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$",
+            "writeOnly": true
+          },
+          "idem_key": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckoutItemDto"
+            }
+          }
+        },
+        "required": [
+          "customer_name",
+          "seller_code",
+          "idem_key",
+          "items"
+        ]
+      },
+      "PublicSaleSellerDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "team_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "team_name"
+        ]
+      },
+      "PublicSaleResponseDto": {
+        "type": "object",
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/OrderResponseDto"
+          },
+          "payment": {
+            "$ref": "#/components/schemas/PaymentIntentResponseDto"
+          },
+          "seller": {
+            "$ref": "#/components/schemas/PublicSaleSellerDto"
+          }
+        },
+        "required": [
+          "order",
+          "payment",
+          "seller"
+        ]
+      },
+      "SaleCredentialDto": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seller_name": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "team_name": {
+            "type": "string"
+          },
+          "team_active": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "NOT_ISSUED",
+              "ACTIVE",
+              "REVOKED"
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "member_id",
+          "user_id",
+          "seller_name",
+          "team_id",
+          "team_name",
+          "team_active",
+          "status",
+          "updated_at"
+        ]
+      },
+      "SaleCredentialListDto": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaleCredentialDto"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "data",
+          "total"
+        ]
+      },
+      "IssuedSaleCodeDto": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 5,
+            "pattern": "^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE"
+            ]
+          }
+        },
+        "required": [
+          "member_id",
+          "code",
+          "status"
+        ]
+      },
+      "RevokedSaleCodeDto": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "REVOKED"
+            ]
+          }
+        },
+        "required": [
+          "member_id",
+          "status"
+        ]
+      },
+      "CreateCampaignDonationDto": {
+        "type": "object",
+        "properties": {
+          "donorType": {
+            "type": "string",
+            "enum": [
+              "student",
+              "guest"
+            ]
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 5000,
+            "maximum": 2147483647
+          },
+          "fullName": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "studentId": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "studentClass": {
+            "type": "string",
+            "maxLength": 60
+          }
+        },
+        "required": [
+          "donorType",
+          "amount"
+        ]
+      },
+      "ConfirmCampaignDonationDto": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 5000,
+            "maximum": 2147483647
+          },
+          "transferCode": {
+            "type": "string",
+            "example": "XTN27A1B2C3D4E5F67890"
+          },
+          "bankTransactionRef": {
+            "type": "string",
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "amount",
+          "transferCode",
+          "bankTransactionRef"
         ]
       }
     }

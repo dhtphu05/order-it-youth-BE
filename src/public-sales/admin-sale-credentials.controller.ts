@@ -2,18 +2,29 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Post,
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiOkResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { SaleCredentialsService } from './sale-credentials.service';
+import {
+  IssuedSaleCodeDto,
+  RevokedSaleCodeDto,
+  SaleCredentialListDto,
+} from './dto/sale-credential-response.dto';
 
 type AdminSaleRequest = Request & { user: { id?: string | null } };
 
@@ -26,11 +37,14 @@ export class AdminSaleCredentialsController {
   constructor(private readonly service: SaleCredentialsService) {}
 
   @Get()
+  @ApiOkResponse({ type: SaleCredentialListDto })
   list() {
     return this.service.list();
   }
 
   @Post(':memberId/rotate')
+  @Header('Cache-Control', 'no-store')
+  @ApiCreatedResponse({ type: IssuedSaleCodeDto })
   rotate(
     @Param('memberId', ParseUUIDPipe) memberId: string,
     @Req() request: AdminSaleRequest,
@@ -39,6 +53,7 @@ export class AdminSaleCredentialsController {
   }
 
   @Delete(':memberId')
+  @ApiOkResponse({ type: RevokedSaleCodeDto })
   revoke(
     @Param('memberId', ParseUUIDPipe) memberId: string,
     @Req() request: AdminSaleRequest,

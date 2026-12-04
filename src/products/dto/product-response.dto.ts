@@ -7,10 +7,10 @@ export class ProductVariantDto {
   @ApiProperty()
   sku: string;
 
-  @ApiProperty({ nullable: true, required: false })
+  @ApiProperty({ type: String, nullable: true, required: false })
   option1: string | null;
 
-  @ApiProperty({ nullable: true, required: false })
+  @ApiProperty({ type: String, nullable: true, required: false })
   option2: string | null;
 
   @ApiProperty({ type: 'integer' })
@@ -30,8 +30,11 @@ export class ProductResponseDto {
   @ApiProperty()
   name: string;
 
-  @ApiProperty({ nullable: true, required: false })
+  @ApiProperty({ type: String, nullable: true, required: false })
   description: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  image_url: string | null;
 
   @ApiProperty()
   is_donation_item: boolean;
@@ -47,10 +50,10 @@ export class ComboComponentVariantDto {
   @ApiProperty()
   sku: string;
 
-  @ApiProperty({ nullable: true, required: false })
+  @ApiProperty({ type: String, nullable: true, required: false })
   option1: string | null;
 
-  @ApiProperty({ nullable: true, required: false })
+  @ApiProperty({ type: String, nullable: true, required: false })
   option2: string | null;
 
   @ApiProperty({ type: 'integer' })
@@ -58,6 +61,9 @@ export class ComboComponentVariantDto {
 
   @ApiProperty({ type: 'integer', format: 'int64' })
   price_version: number;
+
+  @ApiProperty({ type: 'integer' })
+  stock: number;
 }
 
 export class ComboComponentDto {
@@ -66,6 +72,9 @@ export class ComboComponentDto {
 
   @ApiProperty({ type: 'integer' })
   quantity: number;
+
+  @ApiProperty({ type: 'integer', nullable: true })
+  unit_price_override_vnd: number | null;
 }
 
 export class ComboResponseDto {
@@ -74,6 +83,15 @@ export class ComboResponseDto {
 
   @ApiProperty()
   name: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  image_url: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  cover_image_url: string | null;
+
+  @ApiProperty({ type: 'integer', minimum: 0 })
+  stock: number;
 
   @ApiProperty()
   slug: string;

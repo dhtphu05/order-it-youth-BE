@@ -9,6 +9,7 @@ const variant = (id: string, price: number) => ({
   option2: 'Đỏ',
   price_vnd: price,
   price_version: 1700000000n,
+  stock: 14,
 });
 
 const components = [
@@ -33,6 +34,7 @@ const combo = (overrides: Record<string, unknown> = {}) => ({
   id: 'combo-1',
   name: 'Combo gây quỹ',
   slug: 'combo-gay-quy',
+  cover_image_url: null,
   pricing_type: combo_pricing_type.SUM_COMPONENTS,
   list_price_vnd: 12345,
   amount_off_vnd: 5000,
@@ -49,11 +51,8 @@ describe('ProductsService authoritative public combo prices', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    jest.spyOn(console, 'log').mockImplementation(() => undefined);
     service = new ProductsService(prisma as unknown as PrismaService);
   });
-
-  afterEach(() => jest.restoreAllMocks());
 
   it.each([
     [combo_pricing_type.FIXED_PRICE, 12345],
@@ -123,6 +122,9 @@ describe('ProductsService authoritative public combo prices', () => {
         id: 'combo-1',
         name: 'Combo gây quỹ',
         slug: 'combo-gay-quy',
+        image_url: null,
+        cover_image_url: null,
+        stock: 2,
         pricing_type: combo_pricing_type.SUM_COMPONENTS,
         list_price_vnd: 12345,
         amount_off_vnd: 5000,
@@ -131,6 +133,7 @@ describe('ProductsService authoritative public combo prices', () => {
         computed_price_vnd: 40003,
         components: components.map((component) => ({
           quantity: component.quantity,
+          unit_price_override_vnd: component.unit_price_override_vnd,
           variant: {
             ...component.variant,
             price_version: 1700000000,

@@ -9,6 +9,11 @@ import { ConfigService } from '@nestjs/config';
 import { createHmac, randomInt } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import type {
+  IssuedSaleCodeDto,
+  RevokedSaleCodeDto,
+  SaleCredentialListDto,
+} from './dto/sale-credential-response.dto';
 
 const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
@@ -72,12 +77,12 @@ export class SaleCredentialsService {
     };
   }
 
-  async list() {
+  async list(): Promise<SaleCredentialListDto> {
     const members = await this.prisma.team_members.findMany({
       include: { user: true, team: true, sale_credential: true },
       orderBy: { created_at: 'asc' },
     });
-    const data = members.map((member) => ({
+    const data: SaleCredentialListDto['data'] = members.map((member) => ({
       member_id: member.id,
       user_id: member.user_id,
       seller_name: member.user.full_name,
@@ -94,7 +99,10 @@ export class SaleCredentialsService {
     return { data, total: data.length };
   }
 
-  async rotate(memberId: string, actorId: string | null) {
+  async rotate(
+    memberId: string,
+    actorId: string | null,
+  ): Promise<IssuedSaleCodeDto> {
     this.digest('configuration-check');
     const member = await this.prisma.team_members.findUnique({
       where: { id: memberId },
@@ -135,7 +143,7 @@ export class SaleCredentialsService {
             },
           });
         });
-        return { member_id: memberId, code, status: 'ACTIVE' as const };
+        return { member_id: memberId, code, status: 'ACTIVE' };
       } catch (error) {
         if (
           !(
@@ -152,7 +160,10 @@ export class SaleCredentialsService {
     });
   }
 
-  async revoke(memberId: string, actorId: string | null) {
+  async revoke(
+    memberId: string,
+    actorId: string | null,
+  ): Promise<RevokedSaleCodeDto> {
     const member = await this.prisma.team_members.findUnique({
       where: { id: memberId },
     });
@@ -175,6 +186,6 @@ export class SaleCredentialsService {
         },
       });
     });
-    return { member_id: memberId, status: 'REVOKED' as const };
+    return { member_id: memberId, status: 'REVOKED' };
   }
 }

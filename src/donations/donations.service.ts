@@ -6,9 +6,14 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { PaymentProviderFactory } from '../payments/payment-provider.factory';
 import { CreateDonationDto } from './dto/create-donation.dto';
-import { DonationPaymentStatus, DonationPaymentProvider } from '@prisma/client';
+import { DonationPaymentStatus, DonationPaymentProvider, Prisma } from '@prisma/client';
 import { calculatePvcdPoints } from './donations.domain';
 import { generateCertificate } from '../common/utils/certificate.util';
+import { AdminDonationQueryDto } from './dto/admin-donation-query.dto';
+
+const isCalendarDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
+const donationDate = (value: string) =>
+  new Date(isCalendarDay(value) ? `${value}T00:00:00+07:00` : value);
 
 @Injectable()
 export class DonationsService {
@@ -118,15 +123,7 @@ export class DonationsService {
     });
   }
 
-  async findAll(query: {
-    mssv?: string;
-    provider?: DonationPaymentProvider;
-    status?: DonationPaymentStatus;
-    startDate?: string;
-    endDate?: string;
-    page?: number;
-    limit?: number;
-  }) {
+  async findAll(query: AdminDonationQueryDto) {
     const {
       mssv,
       provider,
@@ -138,15 +135,31 @@ export class DonationsService {
     } = query;
     const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const where: Prisma.donationsWhereInput = {};
     if (mssv) where.mssv = { contains: mssv, mode: 'insensitive' };
     if (provider) where.payment_provider = provider;
     if (status) where.payment_status = status;
 
     if (startDate || endDate) {
-      where.created_at = {};
-      if (startDate) where.created_at.gte = new Date(startDate);
-      if (endDate) where.created_at.lte = new Date(endDate);
+      const start = startDate ? donationDate(startDate) : undefined;
+      const end = endDate ? donationDate(endDate) : undefined;
+      const wholeDay = endDate !== undefined && isCalendarDay(endDate);
+      const exclusiveEnd = wholeDay && end
+        ? new Date(end.getTime() + 86_400_000)
+        : undefined;
+      if (
+        (start && !Number.isFinite(start.getTime())) ||
+        (end && !Number.isFinite(end.getTime())) ||
+        (start && exclusiveEnd && start >= exclusiveEnd) ||
+        (start && end && !wholeDay && start > end)
+      ) {
+        throw new BadRequestException('Khoảng ngày ủng hộ không hợp lệ.');
+      }
+      where.created_at = {
+        gte: start,
+        lte: wholeDay ? undefined : end,
+        lt: exclusiveEnd,
+      };
     }
 
     const [data, total] = await Promise.all([
@@ -154,7 +167,7 @@ export class DonationsService {
         where,
         skip,
         take: Number(limit),
-        orderBy: { created_at: 'desc' },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       }),
       this.prisma.donations.count({ where }),
     ]);
