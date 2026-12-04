@@ -9,6 +9,7 @@ import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
 import { RolesGuard } from './roles.guard';
 import { JwtAuthGuard } from './jwt-auth.guard';
+import { LoginRateLimitGuard } from './login-rate-limit.guard';
 
 @Module({
   imports: [
@@ -30,7 +31,13 @@ import { JwtAuthGuard } from './jwt-auth.guard';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, RolesGuard, JwtAuthGuard],
+  providers: [
+    AuthService,
+    JwtStrategy,
+    RolesGuard,
+    JwtAuthGuard,
+    LoginRateLimitGuard,
+  ],
   exports: [AuthService, JwtModule, JwtStrategy, RolesGuard, JwtAuthGuard],
 })
 export class AuthModule {}
