@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { TeamStatisticsService } from './team-statistics.service';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { Prisma } from '@prisma/client';
 
 describe('TeamStatisticsService', () => {
   let service: TeamStatisticsService;
@@ -20,6 +21,7 @@ describe('TeamStatisticsService', () => {
   };
 
   beforeEach(async () => {
+    jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         TeamStatisticsService,
@@ -91,8 +93,54 @@ describe('TeamStatisticsService', () => {
   });
 
   describe('getTeamDailyStats', () => {
+    const teamIds = [
+      '11111111-1111-4111-8111-111111111111',
+      '22222222-2222-4222-8222-222222222222',
+    ];
+
+    it('binds every team ID as UUID while retaining inclusive date parameters', async () => {
+      mockPrismaService.$queryRaw.mockResolvedValue([]);
+      const from = new Date('2026-11-21T00:00:00.000Z');
+      const to = new Date('2026-12-04T23:59:59.000Z');
+
+      await service.getTeamDailyStats(teamIds, from, to);
+
+      const [strings, ...parameters] = mockPrismaService.$queryRaw.mock.calls[0];
+      const query = Prisma.sql(strings, ...parameters);
+      expect(query.text).toMatch(/team_id IN \(\$1::uuid,\$2::uuid\)/);
+      expect(query.text).toContain('created_at >= $3::timestamp');
+      expect(query.text).toContain('created_at <= $4::timestamp');
+      for (const teamId of teamIds) expect(query.text).not.toContain(teamId);
+      expect(query.values).toEqual([...teamIds, from.toISOString(), to.toISOString()]);
+    });
+
+    it('returns no daily rows without querying when no teams are authorized', async () => {
+      await expect(service.getTeamDailyStats([])).resolves.toEqual([]);
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [new Date('2026-12-01T00:00:00Z'), undefined],
+      [undefined, new Date('2026-12-03T23:59:59Z')],
+      [undefined, undefined],
+    ])('retains default bounds when a date endpoint is omitted (%s, %s)', async (from, to) => {
+      const now = new Date('2026-12-04T12:00:00Z');
+      jest.useFakeTimers().setSystemTime(now);
+      mockPrismaService.$queryRaw.mockResolvedValue([]);
+      try {
+        await service.getTeamDailyStats(teamIds, from, to);
+        const [strings, ...parameters] = mockPrismaService.$queryRaw.mock.calls[0];
+        expect(Prisma.sql(strings, ...parameters).values).toEqual([
+          ...teamIds,
+          (from ?? new Date(0)).toISOString(),
+          (to ?? now).toISOString(),
+        ]);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('should return daily stats', async () => {
-      const teamIds = ['team-1'];
       const mockRawStats = [
         {
           date: new Date('2024-01-01'),
@@ -102,20 +150,18 @@ describe('TeamStatisticsService', () => {
         {
           date: new Date('2024-01-02'),
           total_orders: BigInt(3),
-          revenue: BigInt(50000),
+          revenue: null,
         },
       ];
 
-      (service as any).prisma.$queryRaw.mockResolvedValue(mockRawStats);
+      mockPrismaService.$queryRaw.mockResolvedValue(mockRawStats);
 
       const result = await service.getTeamDailyStats(teamIds);
 
-      expect(result).toHaveLength(2);
-      expect(result[0]).toEqual({
-        date: new Date('2024-01-01'),
-        total_orders: 5,
-        revenue: 100000,
-      });
+      expect(result).toEqual([
+        { date: new Date('2024-01-01'), total_orders: 5, revenue: 100000 },
+        { date: new Date('2024-01-02'), total_orders: 3, revenue: 0 },
+      ]);
       expect(prisma.$queryRaw).toHaveBeenCalled();
     });
   });

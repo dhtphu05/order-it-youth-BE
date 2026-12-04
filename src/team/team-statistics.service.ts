@@ -188,7 +188,7 @@ export class TeamStatisticsService {
                 COUNT(*) as total_orders,
                 SUM(CASE WHEN payment_status = 'SUCCESS' THEN grand_total_vnd ELSE 0 END) as revenue
             FROM orders
-            WHERE team_id IN (${Prisma.join(teamIds)})
+            WHERE team_id IN (${Prisma.join(teamIds.map((teamId) => Prisma.sql`${teamId}::uuid`))})
             AND created_at >= ${fromDate}::timestamp
             AND created_at <= ${toDate}::timestamp
             GROUP BY DATE(created_at)
