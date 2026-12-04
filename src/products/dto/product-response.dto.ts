@@ -30,6 +30,9 @@ export class ProductResponseDto {
   @ApiProperty()
   name: string;
 
+  @ApiProperty({ type: String, nullable: true, required: false })
+  image_url?: string | null;
+
   @ApiProperty({ nullable: true, required: false })
   description: string | null;
 
