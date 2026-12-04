@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { getComboPrice } from './combo-price';
 import {
   ComboResponseDto,
   ProductResponseDto,
 } from './dto/product-response.dto';
+import { calculateComboUnitPrice } from './helpers/combo-pricing.helper';
 
 @Injectable()
 export class ProductsService {
@@ -45,11 +45,11 @@ export class ProductsService {
       name: combo.name,
       image_url: combo.cover_image_url,
       cover_image_url: combo.cover_image_url,
-      computed_price_vnd: getComboPrice(combo),
       stock: this.comboStock(combo.components),
       slug: combo.slug,
       pricing_type: combo.pricing_type,
       list_price_vnd: combo.list_price_vnd,
+      computed_price_vnd: calculateComboUnitPrice(combo),
       amount_off_vnd: combo.amount_off_vnd,
       percent_off: combo.percent_off,
       price_version: Number(combo.price_version),
@@ -74,21 +74,19 @@ export class ProductsService {
   ) {
     const requirements = new Map<string, { quantity: number; stock: number }>();
     for (const { quantity, variant } of components) {
-      const previous = requirements.get(variant.id);
       requirements.set(variant.id, {
-        quantity: quantity + (previous?.quantity ?? 0),
+        quantity: quantity + (requirements.get(variant.id)?.quantity ?? 0),
         stock: variant.stock,
       });
     }
-    return requirements.size
-      ? Math.max(
-          0,
-          Math.min(
-            ...[...requirements.values()].map(({ stock, quantity }) =>
-              Math.floor(stock / quantity),
-            ),
-          ),
-        )
-      : 0;
+    if (!requirements.size) return 0;
+    return Math.max(
+      0,
+      Math.min(
+        ...Array.from(requirements.values(), ({ stock, quantity }) =>
+          quantity > 0 ? Math.floor(stock / quantity) : 0,
+        ),
+      ),
+    );
   }
 }

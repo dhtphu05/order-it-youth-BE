@@ -26,9 +26,16 @@ export class TeamGuard implements CanActivate {
       return true;
     }
 
-    const memberships = await this.prisma.team_members.findMany({
+    if (user.role !== user_role.STAFF) {
+      throw new ForbiddenException('INVALID_ACCOUNT_ROLE');
+    }
+
+    const allMemberships = await this.prisma.team_members.findMany({
       where: { user_id: user.id },
     });
+    const memberships = allMemberships.filter((membership) =>
+      ['STAFF', 'MANAGER', 'SHIPPER'].includes(membership.role),
+    );
 
     if (!memberships.length) {
       throw new ForbiddenException('NO_TEAM_MEMBERSHIP');
@@ -36,12 +43,11 @@ export class TeamGuard implements CanActivate {
 
     const teamContext: TeamContext = {
       teamIds: memberships.map((membership) => membership.team_id),
-      rolesByTeam: memberships.reduce<Record<string, string>>(
-        (acc, membership) => {
-          acc[membership.team_id] = membership.role;
-          return acc;
-        },
-        {},
+      rolesByTeam: Object.fromEntries(
+        memberships.map((membership) => [
+          membership.team_id,
+          membership.role === 'SHIPPER' ? 'STAFF' : membership.role,
+        ]),
       ),
     };
 

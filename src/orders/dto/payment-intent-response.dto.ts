@@ -19,6 +19,18 @@ export class PaymentIntentResponseDto {
   @ApiProperty({ enum: payment_status })
   payment_status: payment_status;
 
+  @ApiProperty({ enum: OrderStatus })
+  order_status: OrderStatus;
+
+  @ApiProperty()
+  is_public_sale: boolean;
+
+  @ApiPropertyOptional()
+  qr_image_url?: string;
+
+  @ApiPropertyOptional()
+  qr_download_url?: string;
+
   @ApiProperty({ type: 'integer' })
   amount_vnd: number;
 
@@ -27,22 +39,4 @@ export class PaymentIntentResponseDto {
 
   @ApiProperty({ type: () => PaymentIntentBankDto })
   bank: PaymentIntentBankDto;
-
-  @ApiProperty({ enum: OrderStatus })
-  order_status: OrderStatus;
-
-  @ApiProperty()
-  is_public_sale: boolean;
-
-  @ApiPropertyOptional({
-    description:
-      'Đường dẫn API tương đối, chỉ có khi đơn TNV còn nhận thanh toán.',
-  })
-  qr_image_url?: string;
-
-  @ApiPropertyOptional({
-    description:
-      'Cùng nguồn ảnh với qr_image_url; client cần giữ đúng MIME khi tải.',
-  })
-  qr_download_url?: string;
 }

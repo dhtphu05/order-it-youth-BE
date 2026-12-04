@@ -23,7 +23,7 @@ export class TeamOrdersController {
 
     const filteredTeamIds = isAdmin
       ? teamIds
-      : teamIds.filter((id) => rolesByTeam[id] === 'STAFF');
+      : teamIds.filter((id) => ['STAFF', 'MANAGER'].includes(rolesByTeam[id]));
 
     return this.teamOrdersService.listOrdersForTeams(
       filteredTeamIds,
@@ -38,7 +38,7 @@ export class TeamOrdersController {
 
     const filteredTeamIds = isAdmin
       ? teamIds
-      : teamIds.filter((id) => rolesByTeam[id] === 'STAFF');
+      : teamIds.filter((id) => ['STAFF', 'MANAGER'].includes(rolesByTeam[id]));
 
     return this.teamOrdersService.getOrderForTeams(
       filteredTeamIds,

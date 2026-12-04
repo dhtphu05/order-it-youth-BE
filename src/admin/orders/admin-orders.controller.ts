@@ -37,9 +37,9 @@ import { Roles } from '../../common/decorators/roles.decorator';
 
 @ApiTags('Admin – Orders')
 @ApiBearerAuth('admin-jwt')
+@Controller('admin/orders')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('ADMIN')
-@Controller('admin/orders')
 export class AdminOrdersController {
   constructor(private readonly service: AdminOrdersService) {}
 

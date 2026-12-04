@@ -148,13 +148,13 @@ export class AdminStatisticsService {
 
     const rawStats = await this.prisma.$queryRaw<any[]>`
             SELECT 
-                DATE(created_at) as date,
+                (created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date as date,
                 COUNT(*) as total_orders,
                 SUM(CASE WHEN payment_status = 'SUCCESS' THEN grand_total_vnd ELSE 0 END) as revenue
             FROM orders
             WHERE ${dateCondition}
-            GROUP BY DATE(created_at)
-            ORDER BY DATE(created_at) DESC
+            GROUP BY 1
+            ORDER BY 1 DESC
         `;
 
     // Map deserialized BigInt/dates if necessary, though prisma returns standard objects usually.

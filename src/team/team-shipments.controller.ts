@@ -35,6 +35,7 @@ export class TeamShipmentsController {
     return this.teamShipmentsService.listUnassignedOrdersForTeams(
       teamContext.teamIds,
       query,
+      teamContext.isAdmin,
     );
   }
 
@@ -44,7 +45,7 @@ export class TeamShipmentsController {
     @Query() query: TeamMyShipmentsQueryDto,
   ) {
     const user = (req as any).user;
-    return this.teamShipmentsService.listMyShipments(user.id, query);
+    return this.teamShipmentsService.listMyShipments(user.id, query, (req as any).teamContext);
   }
 
   @Post('team/orders/:code/assign-self')

@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
@@ -13,14 +14,11 @@ import {
 import type { Response } from 'express';
 import { DonationsService } from './donations.service';
 import { CreateDonationDto } from './dto/create-donation.dto';
-import { DonationPaymentStatus, DonationPaymentProvider } from '@prisma/client';
-
-// Note: In a real app we would use RolesGuard for admin routes.
-// Assuming /admin prefix is handled or I need to add it.
-// User requirement: POST /admin/donations/:id/confirm
-// I will create two controllers or one with conditional paths?
-// NestJS allows multiple controllers in a module.
-// Or I can just put everything here with specific paths.
+import { ApiBearerAuth } from '@nestjs/swagger';
+import { Roles } from '../common/decorators/roles.decorator';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { AdminDonationQueryDto } from './dto/admin-donation-query.dto';
 
 @Controller('donations')
 export class DonationsController {
@@ -73,37 +71,24 @@ export class DonationsController {
 }
 
 @Controller('admin/donations')
+@ApiBearerAuth('admin-jwt')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('ADMIN')
 export class AdminDonationsController {
   constructor(private readonly donationsService: DonationsService) { }
 
   @Get()
-  findAll(
-    @Query('mssv') mssv?: string,
-    @Query('provider') provider?: DonationPaymentProvider,
-    @Query('status') status?: DonationPaymentStatus,
-    @Query('startDate') startDate?: string,
-    @Query('endDate') endDate?: string,
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
-  ) {
-    return this.donationsService.findAll({
-      mssv,
-      provider,
-      status,
-      startDate,
-      endDate,
-      page,
-      limit,
-    });
+  findAll(@Query() query: AdminDonationQueryDto) {
+    return this.donationsService.findAll(query);
   }
 
   @Post(':id/confirm')
-  confirm(@Param('id') id: string) {
+  confirm(@Param('id', ParseUUIDPipe) id: string) {
     return this.donationsService.confirm(id);
   }
 
   @Delete(':id')
-  delete(@Param('id') id: string) {
+  delete(@Param('id', ParseUUIDPipe) id: string) {
     return this.donationsService.delete(id);
   }
 }

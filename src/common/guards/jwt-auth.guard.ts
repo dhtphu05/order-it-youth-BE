@@ -5,6 +5,8 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { PrismaService } from '../../prisma/prisma.service';
+import { loadAuthenticatedUser } from '../../auth/authenticated-user';
 
 type JwtAuthPayload = {
   sub?: string;
@@ -12,6 +14,7 @@ type JwtAuthPayload = {
   role?: string;
   roles?: string[];
   exp?: number;
+  nbf?: number;
   [key: string]: unknown;
 };
 
@@ -27,21 +30,26 @@ const decodeBase64Url = (value: string): string =>
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  canActivate(context: ExecutionContext): boolean {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
     const authorization = request.headers?.authorization;
 
-    if (!authorization || !authorization.startsWith('Bearer ')) {
+    if (
+      typeof authorization !== 'string' ||
+      !authorization.startsWith('Bearer ')
+    ) {
       throw new UnauthorizedException('Missing Authorization header');
     }
 
     const token = authorization.slice(7).trim();
     const payload = this.verify(token);
 
-    request.user = {
-      ...payload,
-      id: payload.sub ?? payload.id ?? null,
-    };
+    request.user = await loadAuthenticatedUser(
+      this.prisma,
+      payload.sub ?? payload.id,
+    );
 
     return true;
   }
@@ -66,7 +74,7 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid JWT header');
     }
 
-    if (header.alg !== 'HS256') {
+    if (!header || typeof header !== 'object' || header.alg !== 'HS256') {
       throw new UnauthorizedException('Unsupported JWT algorithm');
     }
 
@@ -91,11 +99,28 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid JWT payload');
     }
 
-    if (payload.exp && typeof payload.exp === 'number') {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new UnauthorizedException('Invalid JWT payload');
+    }
+
+    if (payload.exp !== undefined) {
       const now = Math.floor(Date.now() / 1000);
-      if (payload.exp < now) {
+      if (
+        typeof payload.exp !== 'number' ||
+        !Number.isFinite(payload.exp) ||
+        payload.exp <= now
+      ) {
         throw new UnauthorizedException('JWT token expired');
       }
+    }
+
+    if (
+      payload.nbf !== undefined &&
+      (typeof payload.nbf !== 'number' ||
+        !Number.isFinite(payload.nbf) ||
+        payload.nbf > Math.floor(Date.now() / 1000))
+    ) {
+      throw new UnauthorizedException('JWT token is not active');
     }
 
     return payload;

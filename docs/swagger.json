@@ -124,6 +124,16 @@
               }
             }
           },
+          "401": {
+            "description": "Cần đăng nhập để xác định người tạo và phụ trách đơn.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
           "409": {
             "description": "IDEMPOTENCY_IN_PROGRESS or PRICE_CHANGED",
             "content": {
@@ -135,7 +145,12 @@
             }
           }
         },
-        "summary": "Khởi tạo checkout công khai",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tạo đơn và giao trách nhiệm cho nhân viên đang đăng nhập",
         "tags": [
           "Orders"
         ]
@@ -166,7 +181,7 @@
             }
           },
           "400": {
-            "description": "ORDER_NOT_PAYABLE (đơn cũ với trạng thái thanh toán không phù hợp).",
+            "description": "ORDER_NOT_PAYABLE",
             "content": {
               "application/json": {
                 "schema": {
@@ -177,6 +192,16 @@
           },
           "404": {
             "description": "ORDER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ORDER_CANCELLED",
             "content": {
               "application/json": {
                 "schema": {
@@ -213,48 +238,12 @@
                   "type": "string",
                   "format": "binary"
                 }
-              },
-              "image/svg+xml": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
               }
             },
             "description": ""
           },
-          "400": {
-            "description": "ORDER_NOT_PAYABLE",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "ORDER_NOT_FOUND",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "ORDER_CANCELLED",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "QR_UNAVAILABLE: thử tải lại, không tạo thêm đơn.",
+          "503": {
+            "description": "VIETQR_UNAVAILABLE",
             "content": {
               "application/json": {
                 "schema": {
@@ -264,7 +253,7 @@
             }
           }
         },
-        "summary": "Tải ảnh QR thật từ dữ liệu đơn TNV đã lưu, không xác nhận thanh toán.",
+        "summary": "Tạo ảnh PNG VietQR từ số tiền và nội dung của đơn đã lưu",
         "tags": [
           "Orders"
         ]
@@ -2604,7 +2593,7 @@
             "description": ""
           }
         },
-        "summary": "Publicly assign a shipper to a newly created quick order",
+        "summary": "Chuyển người phụ trách (đường dẫn tương thích, yêu cầu đăng nhập)",
         "tags": [
           "public-shipments"
         ]
@@ -2747,7 +2736,7 @@
         "parameters": [
           {
             "name": "mssv",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2755,50 +2744,67 @@
           },
           {
             "name": "provider",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "VIETQR",
+                "PAYOS"
+              ]
             }
           },
           {
             "name": "status",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "CONFIRMED",
+                "FAILED"
+              ]
             }
           },
           {
             "name": "startDate",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
+              "example": "2026-12-04",
               "type": "string"
             }
           },
           {
             "name": "endDate",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
+              "example": "2026-12-04",
               "type": "string"
             }
           },
           {
             "name": "page",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
-              "type": "number"
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1,
+              "type": "integer"
             }
           },
           {
             "name": "limit",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
-              "type": "number"
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "integer"
             }
           }
         ],
@@ -2807,6 +2813,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
         "tags": [
           "AdminDonations"
         ]
@@ -2830,6 +2841,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
         "tags": [
           "AdminDonations"
         ]
@@ -2853,6 +2869,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
         "tags": [
           "AdminDonations"
         ]
@@ -2881,7 +2902,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PublicSaleCheckoutDto"
+                "$ref": "#/components/schemas/PublicSaleDto"
               }
             }
           }
@@ -2892,71 +2913,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PublicSaleCheckoutResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Dữ liệu không hợp lệ, INVALID_VARIANT hoặc INVALID_COMBO.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "SALE_CODE_INVALID: sai mã, thu hồi, xóa thành viên hoặc đội không hoạt động.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "PRICE_CHANGED, OUT_OF_STOCK hoặc IDEMPOTENCY_CONFLICT.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "TOO_MANY_REQUESTS: tối đa 20 lượt/phút/IP, kể cả dữ liệu không hợp lệ.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "SALE_CODE_NOT_CONFIGURED, CHECKOUT_BUSY hoặc thiếu cấu hình nhận tiền.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
+                  "$ref": "#/components/schemas/PublicSaleResponseDto"
                 }
               }
             }
           }
         },
-        "summary": "Tạo đơn gây quỹ bằng mã TNV, không cần đăng nhập.",
+        "summary": "TNV tạo đơn bằng mã bán hàng, không cần đăng nhập",
         "tags": [
-          "Public sales"
+          "Public volunteer sales"
         ]
       }
     },
     "/api/admin/sale-credentials": {
       "get": {
-        "operationId": "SaleCredentialsController_list",
+        "operationId": "AdminSaleCredentialsController_list",
         "parameters": [],
         "responses": {
           "200": {
@@ -2976,13 +2947,13 @@
           }
         ],
         "tags": [
-          "Admin – Sale credentials"
+          "Admin sale credentials"
         ]
       }
     },
     "/api/admin/sale-credentials/{memberId}/rotate": {
       "post": {
-        "operationId": "SaleCredentialsController_rotate",
+        "operationId": "AdminSaleCredentialsController_rotate",
         "parameters": [
           {
             "name": "memberId",
@@ -2993,16 +2964,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RotateSaleCodeDto"
-              }
-            }
-          }
-        },
         "responses": {
           "201": {
             "description": "",
@@ -3010,46 +2971,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IssuedSaleCodeDto"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "TEAM_INACTIVE",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "TEAM_MEMBER_NOT_FOUND",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "SALE_CODE_TAKEN. Sinh mã khác rồi thử lại.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "SALE_CODE_NOT_CONFIGURED hoặc SALE_CODE_RETRY",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
                 }
               }
             }
@@ -3061,13 +2982,13 @@
           }
         ],
         "tags": [
-          "Admin – Sale credentials"
+          "Admin sale credentials"
         ]
       }
     },
     "/api/admin/sale-credentials/{memberId}": {
       "delete": {
-        "operationId": "SaleCredentialsController_revoke",
+        "operationId": "AdminSaleCredentialsController_revoke",
         "parameters": [
           {
             "name": "memberId",
@@ -3096,7 +3017,230 @@
           }
         ],
         "tags": [
-          "Admin – Sale credentials"
+          "Admin sale credentials"
+        ]
+      }
+    },
+    "/api/campaigns/2027/donations/config": {
+      "get": {
+        "operationId": "CampaignDonationsController_getConfig",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Check whether the 2027 campaign accepts donations",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
+    "/api/campaigns/2027/donations/ledger": {
+      "get": {
+        "description": "Defaults to page 1 with 10 donations per page.",
+        "operationId": "CampaignDonationsController_getLedger",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List confirmed 2027 donations anonymously",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
+    "/api/campaigns/2027/donations": {
+      "post": {
+        "operationId": "CampaignDonationsController_create",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "UUID v4 kept for retries of this request",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCampaignDonationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a pending 2027 donation and generate VietQR details",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
+    "/api/campaigns/2027/donations/{id}": {
+      "get": {
+        "operationId": "CampaignDonationsController_getStatus",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "Bearer <private receipt status token>",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Read the payment status using the private receipt token",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
+    "/api/admin/campaigns/2027/donations": {
+      "get": {
+        "operationId": "AdminCampaignDonationsController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "CONFIRMED"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 120,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "List 2027 donations for reconciliation",
+        "tags": [
+          "Admin – Campaign 2027 Donations"
+        ]
+      }
+    },
+    "/api/admin/campaigns/2027/donations/{id}/confirm": {
+      "post": {
+        "operationId": "AdminCampaignDonationsController_confirm",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmCampaignDonationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Confirm an exact transfer verified by a campaign administrator",
+        "tags": [
+          "Admin – Campaign 2027 Donations"
         ]
       }
     }
@@ -3189,8 +3333,7 @@
           },
           "image_url": {
             "type": "string",
-            "nullable": true,
-            "description": "Ảnh sản phẩm từ dữ liệu quản lý."
+            "nullable": true
           },
           "is_donation_item": {
             "type": "boolean"
@@ -3279,22 +3422,15 @@
           },
           "image_url": {
             "type": "string",
-            "nullable": true,
-            "description": "Alias của cover_image_url cho storefront hiện tại."
+            "nullable": true
           },
           "cover_image_url": {
             "type": "string",
             "nullable": true
           },
-          "computed_price_vnd": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Giá BE đã tính, bao gồm giá override của thành phần."
-          },
           "stock": {
             "type": "integer",
-            "minimum": 0,
-            "description": "Số combo còn bán được theo tồn kho thành phần."
+            "minimum": 0
           },
           "slug": {
             "type": "string"
@@ -3310,6 +3446,10 @@
           },
           "list_price_vnd": {
             "type": "integer"
+          },
+          "computed_price_vnd": {
+            "type": "integer",
+            "description": "Đơn giá combo hiện hành, bao gồm giá override và số lượng thành phần."
           },
           "amount_off_vnd": {
             "type": "integer"
@@ -3333,11 +3473,11 @@
           "name",
           "image_url",
           "cover_image_url",
-          "computed_price_vnd",
           "stock",
           "slug",
           "pricing_type",
           "list_price_vnd",
+          "computed_price_vnd",
           "amount_off_vnd",
           "percent_off",
           "price_version",
@@ -3359,22 +3499,18 @@
           },
           "quantity": {
             "type": "integer",
-            "minimum": 1,
-            "maximum": 2147483647
+            "minimum": 1
           },
           "price_version": {
             "type": "integer",
             "description": "Version giá mà FE lưu, dùng để kiểm tra lệch giá.",
             "format": "int64",
             "minimum": 1,
-            "maximum": 9007199254740991,
             "example": 1700000000
           },
           "client_price_vnd": {
             "type": "integer",
             "description": "Đơn giá mà FE đang hiển thị, dùng để thông báo chi tiết khi giá thay đổi.",
-            "minimum": 0,
-            "maximum": 2147483647,
             "example": 120000
           }
         },
@@ -3439,7 +3575,6 @@
           },
           "items": {
             "minItems": 1,
-            "maxItems": 100,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CheckoutItemDto"
@@ -3507,6 +3642,12 @@
       "OrderResponseDto": {
         "type": "object",
         "properties": {
+          "created_by_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "description": "Người tạo đơn; để trống với dữ liệu lịch sử chưa xác định."
+          },
           "code": {
             "type": "string"
           },
@@ -3666,15 +3807,6 @@
               "REFUNDED"
             ]
           },
-          "amount_vnd": {
-            "type": "integer"
-          },
-          "transfer_content": {
-            "type": "string"
-          },
-          "bank": {
-            "$ref": "#/components/schemas/PaymentIntentBankDto"
-          },
           "order_status": {
             "type": "string",
             "enum": [
@@ -3690,22 +3822,29 @@
             "type": "boolean"
           },
           "qr_image_url": {
-            "type": "string",
-            "description": "Đường dẫn API tương đối, chỉ có khi đơn TNV còn nhận thanh toán."
+            "type": "string"
           },
           "qr_download_url": {
-            "type": "string",
-            "description": "Cùng nguồn ảnh với qr_image_url; client cần giữ đúng MIME khi tải."
+            "type": "string"
+          },
+          "amount_vnd": {
+            "type": "integer"
+          },
+          "transfer_content": {
+            "type": "string"
+          },
+          "bank": {
+            "$ref": "#/components/schemas/PaymentIntentBankDto"
           }
         },
         "required": [
           "order_code",
           "payment_status",
+          "order_status",
+          "is_public_sale",
           "amount_vnd",
           "transfer_content",
-          "bank",
-          "order_status",
-          "is_public_sale"
+          "bank"
         ]
       },
       "ConfirmPaymentDto": {
@@ -4304,7 +4443,7 @@
           "email": {
             "type": "string",
             "description": "Email loaded from the user profile.",
-            "example": "shipper@example.com"
+            "example": "staff@example.com"
           }
         },
         "required": [
@@ -4415,8 +4554,12 @@
           },
           "role": {
             "type": "string",
-            "description": "Role of the user inside the team (e.g. MANAGER, SHIPPER).",
-            "example": "MANAGER"
+            "description": "Membership role inside the team. Staff also handle assigned deliveries.",
+            "enum": [
+              "STAFF",
+              "MANAGER"
+            ],
+            "example": "STAFF"
           }
         },
         "required": [
@@ -4463,7 +4606,7 @@
         "type": "object",
         "properties": {}
       },
-      "PublicSaleCheckoutDto": {
+      "PublicSaleDto": {
         "type": "object",
         "properties": {
           "customer_name": {
@@ -4476,16 +4619,16 @@
             "minLength": 5,
             "maxLength": 5,
             "pattern": "^[A-Z0-9]{5}$",
+            "description": "Mã do quản trị viên cấp cho TNV.",
             "writeOnly": true
           },
           "idem_key": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 64
+            "format": "uuid"
           },
           "items": {
             "minItems": 1,
-            "maxItems": 100,
+            "maxItems": 50,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CheckoutItemDto"
@@ -4514,7 +4657,7 @@
           "team_name"
         ]
       },
-      "PublicSaleCheckoutResponseDto": {
+      "PublicSaleResponseDto": {
         "type": "object",
         "properties": {
           "order": {
@@ -4592,26 +4735,13 @@
             }
           },
           "total": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
           "data",
           "total"
-        ]
-      },
-      "RotateSaleCodeDto": {
-        "type": "object",
-        "properties": {
-          "seller_code": {
-            "type": "string",
-            "pattern": "^[A-Z0-9]{5}$",
-            "writeOnly": true,
-            "description": "Mã ngẫu nhiên do trình duyệt quản trị tạo, chỉ dùng trong request."
-          }
-        },
-        "required": [
-          "seller_code"
         ]
       },
       "IssuedSaleCodeDto": {
@@ -4620,6 +4750,12 @@
           "member_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 5,
+            "pattern": "^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$"
           },
           "status": {
             "type": "string",
@@ -4630,6 +4766,7 @@
         },
         "required": [
           "member_id",
+          "code",
           "status"
         ]
       },
@@ -4650,6 +4787,62 @@
         "required": [
           "member_id",
           "status"
+        ]
+      },
+      "CreateCampaignDonationDto": {
+        "type": "object",
+        "properties": {
+          "donorType": {
+            "type": "string",
+            "enum": [
+              "student",
+              "guest"
+            ]
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 5000,
+            "maximum": 2147483647
+          },
+          "fullName": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "studentId": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "studentClass": {
+            "type": "string",
+            "maxLength": 60
+          }
+        },
+        "required": [
+          "donorType",
+          "amount"
+        ]
+      },
+      "ConfirmCampaignDonationDto": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 5000,
+            "maximum": 2147483647
+          },
+          "transferCode": {
+            "type": "string",
+            "example": "XTN27A1B2C3D4E5F67890"
+          },
+          "bankTransactionRef": {
+            "type": "string",
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "amount",
+          "transferCode",
+          "bankTransactionRef"
         ]
       }
     }

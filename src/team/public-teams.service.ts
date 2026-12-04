@@ -35,6 +35,7 @@ export class PublicTeamsService {
             id: true,
             full_name: true,
             phone: true,
+            role: true,
           },
         },
       },
@@ -42,7 +43,8 @@ export class PublicTeamsService {
 
     return members.map((m) => ({
       ...m.user,
-      role: m.role, // Optional: might be useful for FE to filter managers
+      account_role: m.user.role,
+      role: m.role,
     }));
   }
 }

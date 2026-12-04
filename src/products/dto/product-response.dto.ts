@@ -33,11 +33,7 @@ export class ProductResponseDto {
   @ApiProperty({ type: String, nullable: true, required: false })
   description: string | null;
 
-  @ApiProperty({
-    type: String,
-    nullable: true,
-    description: 'Ảnh sản phẩm từ dữ liệu quản lý.',
-  })
+  @ApiProperty({ type: String, nullable: true })
   image_url: string | null;
 
   @ApiProperty()
@@ -88,28 +84,13 @@ export class ComboResponseDto {
   @ApiProperty()
   name: string;
 
-  @ApiProperty({
-    type: String,
-    nullable: true,
-    description: 'Alias của cover_image_url cho storefront hiện tại.',
-  })
+  @ApiProperty({ type: String, nullable: true })
   image_url: string | null;
 
   @ApiProperty({ type: String, nullable: true })
   cover_image_url: string | null;
 
-  @ApiProperty({
-    type: 'integer',
-    minimum: 0,
-    description: 'Giá BE đã tính, bao gồm giá override của thành phần.',
-  })
-  computed_price_vnd: number;
-
-  @ApiProperty({
-    type: 'integer',
-    minimum: 0,
-    description: 'Số combo còn bán được theo tồn kho thành phần.',
-  })
+  @ApiProperty({ type: 'integer', minimum: 0 })
   stock: number;
 
   @ApiProperty()
@@ -127,6 +108,13 @@ export class ComboResponseDto {
 
   @ApiProperty({ type: 'integer' })
   list_price_vnd: number;
+
+  @ApiProperty({
+    type: 'integer',
+    description:
+      'Đơn giá combo hiện hành, bao gồm giá override và số lượng thành phần.',
+  })
+  computed_price_vnd: number;
 
   @ApiProperty({ type: 'integer' })
   amount_off_vnd: number;

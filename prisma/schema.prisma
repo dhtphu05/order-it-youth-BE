@@ -59,7 +59,6 @@ enum cart_status {
 enum user_role {
   ADMIN
   STAFF
-  SHIPPER
 }
 
 enum team_assignment_source {
@@ -84,7 +83,8 @@ model users {
   audit_logs audit_logs[]
   team_memberships team_members[] @relation("UserTeamMemberships")
   assigned_shipments shipments[] @relation("UserAssignedShipments")
-  public_sales public_sales[]
+  sold_orders orders[] @relation("OrderSeller")
+  creator_orders orders[] @relation("OrderCreator")
 }
 
 model teams {
@@ -111,9 +111,20 @@ model team_members {
   // Quan hệ
   team teams @relation(fields: [team_id], references: [id], onDelete: Cascade)
   user users @relation("UserTeamMemberships", fields: [user_id], references: [id])
-  sale_credentials sale_credentials[]
+  sale_credential sale_credentials?
 
   @@unique([team_id, user_id])
+}
+
+model sale_credentials {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  team_member_id String    @unique @db.Uuid
+  code_digest    String    @unique @db.VarChar(64)
+  revoked_at     DateTime? @db.Timestamptz
+  created_at     DateTime  @default(now()) @db.Timestamptz
+  updated_at     DateTime  @updatedAt @db.Timestamptz
+
+  member team_members @relation(fields: [team_member_id], references: [id], onDelete: Cascade)
 }
 
 model customers {
@@ -301,6 +312,11 @@ model orders {
   quantity         Int              @default(1)
   team_id          String?          @db.Uuid
   team_assignment_source team_assignment_source @default(AUTO)
+  seller_user_id String? @db.Uuid
+  created_by_user_id String? @db.Uuid
+  seller_name_snapshot String? @db.VarChar(120)
+  seller_team_name_snapshot String? @db.VarChar(120)
+  stock_restored_at DateTime? @db.Timestamptz
   fulfillment_type fulfillment_type @default(PICKUP_SCHOOL)
   full_name        String           @db.VarChar(120)
   phone            String           @db.VarChar(20)
@@ -324,17 +340,19 @@ model orders {
 
   // Quan hệ
   team teams? @relation(fields: [team_id], references: [id])
+  seller users? @relation("OrderSeller", fields: [seller_user_id], references: [id], onDelete: SetNull)
+  created_by users? @relation("OrderCreator", fields: [created_by_user_id], references: [id], onDelete: Restrict)
 
   // Quan hệ ngược lại
   items         order_items[]
   order_coupons order_coupons[]
   payments      payments[]
   shipment      shipments? // Quan hệ 1-1
-  public_sale   public_sales?
 
   @@index([code], map: "idx_orders_code")
   @@index([payment_status], map: "idx_orders_payment_status")
   @@index([phone], map: "idx_orders_phone")
+  @@index([seller_user_id], map: "idx_orders_seller")
 }
 
 model order_items {
@@ -432,40 +450,11 @@ model idempotency_keys {
   scope      String   @db.VarChar(120)
   key        String   @db.VarChar(64)
   order_code String?  @db.VarChar(40)
+  request_hash String? @db.VarChar(64)
   created_at DateTime @default(now()) @db.Timestamptz
 
   @@unique([scope, key])
   @@index([scope], map: "idx_idem_scope")
-}
-
-model sale_credentials {
-  code_hash  String    @id @db.VarChar(64)
-  member_id  String    @db.Uuid
-  revoked_at DateTime? @db.Timestamptz
-  updated_at DateTime  @updatedAt @db.Timestamptz
-  member team_members @relation(fields: [member_id], references: [id], onDelete: Cascade)
-  @@index([member_id])
-}
-
-model sale_code_attempts {
-  key_hash     String   @id @db.VarChar(64)
-  window_start DateTime @db.Timestamptz
-  attempts     Int
-  @@index([window_start])
-}
-
-model public_sales {
-  order_id       String   @id @db.Uuid
-  seller_user_id String?  @db.Uuid
-  seller_name    String   @db.VarChar(120)
-  team_name      String   @db.VarChar(120)
-  request_hash   String   @db.VarChar(64)
-  bank_code      String   @db.VarChar(40)
-  account_no     String   @db.VarChar(40)
-  account_name   String   @db.VarChar(160)
-  created_at     DateTime @default(now()) @db.Timestamptz
-  order  orders @relation(fields: [order_id], references: [id], onDelete: Cascade)
-  seller users? @relation(fields: [seller_user_id], references: [id], onDelete: SetNull)
 }
 
 /// ==== 9) Sao kê & Nhật ký (Tuỳ chọn) ====
@@ -533,4 +522,40 @@ model donations {
   @@index([mssv], map: "idx_donations_mssv")
   @@index([donation_code], map: "idx_donations_code")
   @@index([payment_status], map: "idx_donations_status")
+}
+
+/// ==== Xuân Tình Nguyện 2027 ====
+enum CampaignDonationDonorType {
+  student
+  guest
+}
+
+enum CampaignDonationStatus {
+  PENDING
+  CONFIRMED
+}
+
+model CampaignDonation {
+  id                 String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  transferCode       String                    @unique @map("transfer_code") @db.VarChar(21)
+  idempotencyHash    String                    @unique @map("idempotency_hash") @db.Char(64)
+  requestHash        String                    @map("request_hash") @db.Char(64)
+  donorType          CampaignDonationDonorType @map("donor_type")
+  fullName           String?                   @map("full_name") @db.VarChar(120)
+  studentId          String?                   @map("student_id") @db.VarChar(20)
+  studentClass       String?                   @map("student_class") @db.VarChar(60)
+  amount             Int
+  status             CampaignDonationStatus    @default(PENDING)
+  bankCode           String                    @map("bank_code") @db.Char(6)
+  bankName           String                    @map("bank_name") @db.VarChar(120)
+  accountNumber      String                    @map("account_number") @db.VarChar(19)
+  accountName        String                    @map("account_name") @db.VarChar(120)
+  bankTransactionRef String?                   @unique @map("bank_transaction_ref") @db.VarChar(120)
+  confirmedBy        String?                   @map("confirmed_by") @db.Uuid
+  confirmedAt        DateTime?                 @map("confirmed_at") @db.Timestamptz
+  createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([createdAt])
+  @@index([status, createdAt])
+  @@map("campaign_2027_donations")
 }

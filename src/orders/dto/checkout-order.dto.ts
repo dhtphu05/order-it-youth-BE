@@ -1,7 +1,5 @@
 import {
   ArrayMinSize,
-  ArrayMaxSize,
-  IsArray,
   IsEmail,
   IsEnum,
   IsInt,
@@ -11,8 +9,6 @@ import {
   IsUUID,
   Matches,
   Min,
-  Max,
-  MaxLength,
   Validate,
   ValidateNested,
 } from 'class-validator';
@@ -21,7 +17,7 @@ import {
   ValidatorConstraintInterface,
   ValidationArguments,
 } from 'class-validator';
-import { Transform, Type, type TransformFnParams } from 'class-transformer';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { fulfillment_type, payment_method } from '@prisma/client';
 
@@ -46,6 +42,7 @@ export class CheckoutItemDto {
   })
   @IsOptional()
   @IsUUID()
+  @Validate(VariantXorComboConstraint)
   variant_id?: string;
 
   @ApiPropertyOptional({
@@ -54,14 +51,13 @@ export class CheckoutItemDto {
   })
   @IsOptional()
   @IsUUID()
+  @Validate(VariantXorComboConstraint)
   combo_id?: string;
 
-  @ApiProperty({ type: 'integer', minimum: 1, maximum: 2147483647 })
-  @Validate(VariantXorComboConstraint)
-  @Transform(integerInput)
+  @ApiProperty({ type: 'integer', minimum: 1 })
+  @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(2147483647)
   quantity: number;
 
   @ApiProperty({
@@ -69,35 +65,24 @@ export class CheckoutItemDto {
     type: 'integer',
     format: 'int64',
     minimum: 1,
-    maximum: Number.MAX_SAFE_INTEGER,
     example: 1700000000,
   })
-  @Transform(integerInput)
+  @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(Number.MAX_SAFE_INTEGER)
   price_version: number;
 
   @ApiPropertyOptional({
     description:
       'Đơn giá mà FE đang hiển thị, dùng để thông báo chi tiết khi giá thay đổi.',
     type: 'integer',
-    minimum: 0,
-    maximum: 2147483647,
     example: 120000,
   })
-  @Transform(integerInput)
+  @Type(() => Number)
   @IsOptional()
   @IsInt()
   @Min(0)
-  @Max(2147483647)
   client_price_vnd?: number;
-}
-
-function integerInput({ value }: TransformFnParams) {
-  return typeof value === 'string' && /^\d+$/.test(value)
-    ? Number(value)
-    : value;
 }
 
 export class CheckoutOrderDto {
@@ -167,10 +152,6 @@ export class CheckoutOrderDto {
   })
   @IsString()
   @IsNotEmpty()
-  @MaxLength(120)
-  @Matches(/^(?!public-sale:).+$/, {
-    message: 'Scope public-sale được dành riêng cho checkout TNV.',
-  })
   idem_scope: string;
 
   @ApiProperty({
@@ -178,14 +159,11 @@ export class CheckoutOrderDto {
   })
   @IsString()
   @IsNotEmpty()
-  @MaxLength(64)
   idem_key: string;
 
-  @ApiProperty({ type: () => [CheckoutItemDto], minItems: 1, maxItems: 100 })
-  @IsArray()
+  @ApiProperty({ type: () => [CheckoutItemDto], minItems: 1 })
   @ValidateNested({ each: true })
   @Type(() => CheckoutItemDto)
   @ArrayMinSize(1)
-  @ArrayMaxSize(100)
   items: CheckoutItemDto[];
 }
