@@ -10,6 +10,8 @@ describe('AdminOrdersService', () => {
 
   const mockPrismaService = {
     orders: {
+      count: jest.fn(),
+      findMany: jest.fn(),
       findUnique: jest.fn(),
       delete: jest.fn(),
     },
@@ -32,6 +34,30 @@ describe('AdminOrdersService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  it('includes team and assignment information in order lists', async () => {
+    const order = {
+      code: 'IT001',
+      team: { id: 'team-id', code: 'A', name: 'Đội A' },
+      shipment: { assigned_name: 'Nguyễn Lan' },
+    };
+    mockPrismaService.orders.count.mockResolvedValue(1);
+    mockPrismaService.orders.findMany.mockResolvedValue([order]);
+
+    await expect(service.list({})).resolves.toMatchObject({ data: [order] });
+    expect(mockPrismaService.orders.findMany).toHaveBeenCalledWith({
+      where: {},
+      include: {
+        items: true,
+        payments: true,
+        shipment: true,
+        team: { select: { id: true, code: true, name: true } },
+      },
+      orderBy: { created_at: 'desc' },
+      skip: 0,
+      take: 20,
+    });
   });
 
   describe('deleteOrder', () => {

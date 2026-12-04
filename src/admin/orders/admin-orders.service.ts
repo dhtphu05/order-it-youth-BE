@@ -514,6 +514,7 @@ export class AdminOrdersService {
       items: true,
       payments: true,
       shipment: true,
+      team: { select: { id: true, code: true, name: true } },
     };
   }
   async deleteOrder(id: string) {
