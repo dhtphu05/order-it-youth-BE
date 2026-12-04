@@ -55,14 +55,15 @@ export class PublicSaleDto {
   @ApiProperty({
     minLength: 5,
     maxLength: 5,
-    pattern: '^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$',
+    pattern: '^[A-Z0-9]{5}$',
+    description: 'Mã do quản trị viên cấp cho TNV.',
     writeOnly: true,
   })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim().toUpperCase() : value,
   )
   @IsString()
-  @Matches(/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$/)
+  @Matches(/^[A-Z0-9]{5}$/)
   seller_code: string;
 
   @ApiProperty({ format: 'uuid' })

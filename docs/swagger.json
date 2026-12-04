@@ -181,7 +181,7 @@
             }
           },
           "400": {
-            "description": "ORDER_NOT_PENDING",
+            "description": "ORDER_NOT_PAYABLE",
             "content": {
               "application/json": {
                 "schema": {
@@ -192,6 +192,16 @@
           },
           "404": {
             "description": "ORDER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ORDER_CANCELLED",
             "content": {
               "application/json": {
                 "schema": {
@@ -222,7 +232,25 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
             "description": ""
+          },
+          "503": {
+            "description": "VIETQR_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "summary": "Tạo ảnh PNG VietQR từ số tiền và nội dung của đơn đã lưu",
@@ -4590,7 +4618,8 @@
             "type": "string",
             "minLength": 5,
             "maxLength": 5,
-            "pattern": "^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$",
+            "pattern": "^[A-Z0-9]{5}$",
+            "description": "Mã do quản trị viên cấp cho TNV.",
             "writeOnly": true
           },
           "idem_key": {

@@ -199,6 +199,8 @@ run('Dệt Nắng HTTP contract on PostgreSQL', () => {
       items: [{ ...checkout.items[0], client_price_vnd: 19_000 }],
     }).expect(409);
     expect(stale.body.error_code).toBe('PRICE_CHANGED');
+    const invalid = await buy({ ...checkout, seller_code: '00000' }).expect(403);
+    expect(invalid.body.error_code).toBe('SALE_CODE_INVALID');
     const soldOut = await buy({
       ...checkout,
       items: [{ ...checkout.items[0], quantity: 11 }],
@@ -209,6 +211,11 @@ run('Dệt Nắng HTTP contract on PostgreSQL', () => {
       buy(checkout).expect(201),
     ]);
     expect(replay).toEqual(sale);
+    const otherCart = await buy({
+      ...checkout,
+      items: [{ ...checkout.items[0], quantity: 2 }],
+    }).expect(409);
+    expect(otherCart.body.error_code).toBe('IDEMPOTENCY_KEY_REUSED');
     const code = sale.order.code as string;
     const memo = `VanAn gayquyxtn27 ${code}`;
     expect(sale.payment).toMatchObject({
@@ -316,6 +323,17 @@ run('Dệt Nắng HTTP contract on PostgreSQL', () => {
       payment_status: 'SUCCESS',
       order_status: 'FULFILLED',
     });
+
+    const eveningUtc = new Date('2050-02-03T18:00:00.000Z');
+    await db.orders.update({ where: { code }, data: { created_at: eveningUtc } });
+    const daily = await http()
+      .get('/api/admin/statistics/daily')
+      .set('Authorization', admin.bearer)
+      .query({ from: eveningUtc.toISOString(), to: eveningUtc.toISOString() })
+      .expect(200);
+    expect(daily.body).toEqual([
+      expect.objectContaining({ date: '2050-02-04T00:00:00.000Z' }),
+    ]);
   });
 
   it('keeps student donation date filters and campaign reconciliation independent', async () => {
