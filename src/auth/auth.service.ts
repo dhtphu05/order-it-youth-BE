@@ -21,10 +21,13 @@ export class AuthService {
   }
 
   async validateUser(
-    email: string,
+    identifier: string,
     password: string,
   ): Promise<SafeUser | null> {
-    const user = await this.prisma.users.findUnique({ where: { email } });
+    const where = identifier.includes('@')
+      ? { email: identifier }
+      : { username: identifier.toLowerCase() };
+    const user = await this.prisma.users.findUnique({ where });
 
     if (!user) {
       return null;
@@ -38,8 +41,8 @@ export class AuthService {
     return this.sanitizeUser(user);
   }
 
-  async login(email: string, password: string) {
-    const user = await this.validateUser(email, password);
+  async login(identifier: string, password: string) {
+    const user = await this.validateUser(identifier, password);
 
     if (!user) {
       throw new UnauthorizedException('INVALID_CREDENTIALS');

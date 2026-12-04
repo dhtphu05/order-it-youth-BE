@@ -72,6 +72,7 @@ model users {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   full_name     String   @db.VarChar(120)
   email         String   @unique @db.VarChar(180)
+  username      String?  @unique @db.VarChar(60)
   password_hash String   @db.VarChar(120)
   role          user_role @default(STAFF)
   phone         String?  @db.VarChar(20)
