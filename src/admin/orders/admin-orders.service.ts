@@ -123,6 +123,20 @@ export class AdminOrdersService {
     }
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.orders.update({
+        where: { id: order.id, payment_status: payment_status.PENDING, order_status: { not: OrderStatus.CANCELLED } },
+        data: {
+          payment_status: payment_status.SUCCESS,
+          order_status: OrderStatus.PAID,
+          paid_at: paidAt,
+        },
+        include: this.orderInclude(),
+      }).catch((error: unknown) => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+          throw new ConflictException('Order is cancelled or was already processed');
+        }
+        throw error;
+      });
       const pendingPayment = await tx.payments.findFirst({
         where: { order_id: order.id, status: payment_status.PENDING },
         orderBy: { created_at: 'desc' },
@@ -153,16 +167,6 @@ export class AdminOrdersService {
           },
         });
       }
-
-      const updated = await tx.orders.update({
-        where: { id: order.id },
-        data: {
-          payment_status: payment_status.SUCCESS,
-          order_status: OrderStatus.PAID,
-          paid_at: paidAt,
-        },
-        include: this.orderInclude(),
-      });
 
       await tx.audit_logs.create({
         data: {

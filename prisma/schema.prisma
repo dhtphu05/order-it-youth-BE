@@ -84,6 +84,7 @@ model users {
   audit_logs audit_logs[]
   team_memberships team_members[] @relation("UserTeamMemberships")
   assigned_shipments shipments[] @relation("UserAssignedShipments")
+  public_sales public_sales[]
 }
 
 model teams {
@@ -110,6 +111,7 @@ model team_members {
   // Quan hệ
   team teams @relation(fields: [team_id], references: [id], onDelete: Cascade)
   user users @relation("UserTeamMemberships", fields: [user_id], references: [id])
+  sale_credentials sale_credentials[]
 
   @@unique([team_id, user_id])
 }
@@ -328,6 +330,7 @@ model orders {
   order_coupons order_coupons[]
   payments      payments[]
   shipment      shipments? // Quan hệ 1-1
+  public_sale   public_sales?
 
   @@index([code], map: "idx_orders_code")
   @@index([payment_status], map: "idx_orders_payment_status")
@@ -433,6 +436,36 @@ model idempotency_keys {
 
   @@unique([scope, key])
   @@index([scope], map: "idx_idem_scope")
+}
+
+model sale_credentials {
+  code_hash  String    @id @db.VarChar(64)
+  member_id  String    @db.Uuid
+  revoked_at DateTime? @db.Timestamptz
+  updated_at DateTime  @updatedAt @db.Timestamptz
+  member team_members @relation(fields: [member_id], references: [id], onDelete: Cascade)
+  @@index([member_id])
+}
+
+model sale_code_attempts {
+  key_hash     String   @id @db.VarChar(64)
+  window_start DateTime @db.Timestamptz
+  attempts     Int
+  @@index([window_start])
+}
+
+model public_sales {
+  order_id       String   @id @db.Uuid
+  seller_user_id String?  @db.Uuid
+  seller_name    String   @db.VarChar(120)
+  team_name      String   @db.VarChar(120)
+  request_hash   String   @db.VarChar(64)
+  bank_code      String   @db.VarChar(40)
+  account_no     String   @db.VarChar(40)
+  account_name   String   @db.VarChar(160)
+  created_at     DateTime @default(now()) @db.Timestamptz
+  order  orders @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  seller users? @relation(fields: [seller_user_id], references: [id], onDelete: SetNull)
 }
 
 /// ==== 9) Sao kê & Nhật ký (Tuỳ chọn) ====

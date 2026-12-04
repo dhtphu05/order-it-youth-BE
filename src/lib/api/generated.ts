@@ -700,7 +700,7 @@ export const getOrderITYouthAdminAPI = () => {
     checkoutOrderDto: CheckoutOrderDto,
     options?: AxiosRequestConfig,
   ): Promise<TData> => {
-    return axios.post(`/api/orders/checkout`, checkoutOrderDto, options);
+    return axios.post(`/api/orders/checkout`, checkoutOrderDto, options) as Promise<TData>;
   };
 
   /**
@@ -712,7 +712,7 @@ export const getOrderITYouthAdminAPI = () => {
     code: string,
     options?: AxiosRequestConfig,
   ): Promise<TData> => {
-    return axios.get(`/api/orders/${code}/payment-intent`, options);
+    return axios.get(`/api/orders/${code}/payment-intent`, options) as Promise<TData>;
   };
 
   return { ordersControllerCheckout, ordersControllerGetPaymentIntent };

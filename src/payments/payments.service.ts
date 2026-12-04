@@ -68,29 +68,46 @@ export class PaymentsService {
     const action = force ? 'FORCE_CONFIRM_PAYMENT' : 'CONFIRM_PAYMENT';
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
-      await tx.payments.create({
-        data: {
-          order_id: order.id,
-          method: order.payment_method,
-          status: payment_status.SUCCESS,
-          amount_vnd: dto.amount_vnd,
-          transaction_id: dto.transaction_id,
-          reference_code: dto.reference_code ?? order.code,
-          provider_payload: {
-            reference_note: dto.reference_note ?? null,
-          },
-          paid_at: paidAt,
+      const result = await tx.orders.updateMany({
+        where: {
+          id: order.id,
+          payment_status: payment_status.PENDING,
+          order_status: { not: OrderStatus.CANCELLED },
         },
-      });
-
-      const result = await tx.orders.update({
-        where: { id: order.id },
         data: {
           payment_status: payment_status.SUCCESS,
           paid_at: paidAt,
           order_status: OrderStatus.PAID,
         },
       });
+
+      if (!result.count)
+        throw new ConflictException({
+          error_code: 'ORDER_NOT_PENDING',
+          message: 'Đơn đã hủy hoặc không còn chờ thanh toán.',
+        });
+      const pending = await tx.payments.findFirst({
+        where: {
+          order_id: order.id,
+          status: payment_status.PENDING,
+          provider_payload: { path: ['source'], equals: 'PUBLIC_SALE' },
+        },
+      });
+      const data = {
+        status: payment_status.SUCCESS,
+        amount_vnd: dto.amount_vnd,
+        transaction_id: dto.transaction_id,
+        reference_code:
+          dto.reference_code ?? pending?.reference_code ?? order.code,
+        provider_payload: { reference_note: dto.reference_note ?? null },
+        paid_at: paidAt,
+      };
+      if (pending)
+        await tx.payments.update({ where: { id: pending.id }, data });
+      else
+        await tx.payments.create({
+          data: { ...data, order_id: order.id, method: order.payment_method },
+        });
 
       await tx.audit_logs.create({
         data: {
@@ -110,13 +127,13 @@ export class PaymentsService {
         },
       });
 
-      return result;
+      return {
+        ok: true,
+        order_code: order.code,
+        payment_status: payment_status.SUCCESS,
+      };
     });
 
-    return {
-      ok: true,
-      order_code: updatedOrder.code,
-      payment_status: updatedOrder.payment_status,
-    };
+    return updatedOrder;
   }
 }

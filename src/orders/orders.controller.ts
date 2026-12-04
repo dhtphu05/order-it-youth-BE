@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Param,
+  Post,
+  StreamableFile,
+} from '@nestjs/common';
 import {
   ApiBody,
   ApiCreatedResponse,
@@ -55,10 +63,54 @@ export class OrdersController {
   })
   @ApiResponse({
     status: 400,
-    description: 'ORDER_NOT_PENDING',
+    description:
+      'ORDER_NOT_PAYABLE (đơn cũ với trạng thái thanh toán không phù hợp).',
     type: ErrorResponseDto,
   })
   getPaymentIntent(@Param('code') code: string) {
     return this.ordersService.getPaymentIntent(code);
+  }
+
+  @Get(':code/payment-qr.png')
+  @Header('Cache-Control', 'no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  @Header('Content-Security-Policy', "sandbox; default-src 'none'")
+  @ApiOperation({
+    summary:
+      'Tải ảnh QR thật từ dữ liệu đơn TNV đã lưu, không xác nhận thanh toán.',
+  })
+  @ApiResponse({
+    status: 200,
+    content: {
+      'image/png': { schema: { type: 'string', format: 'binary' } },
+      'image/svg+xml': { schema: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiResponse({
+    status: 400,
+    type: ErrorResponseDto,
+    description: 'ORDER_NOT_PAYABLE',
+  })
+  @ApiResponse({
+    status: 404,
+    type: ErrorResponseDto,
+    description: 'ORDER_NOT_FOUND',
+  })
+  @ApiResponse({
+    status: 409,
+    type: ErrorResponseDto,
+    description: 'ORDER_CANCELLED',
+  })
+  @ApiResponse({
+    status: 502,
+    type: ErrorResponseDto,
+    description: 'QR_UNAVAILABLE: thử tải lại, không tạo thêm đơn.',
+  })
+  async getPaymentQr(@Param('code') code: string) {
+    const result = await this.ordersService.getPaymentQr(code);
+    return new StreamableFile(result.image, {
+      type: result.contentType,
+      disposition: `attachment; filename="QR-${code.replace(/[^a-zA-Z0-9-]/g, '')}.${result.extension}"`,
+    });
   }
 }

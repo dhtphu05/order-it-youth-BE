@@ -6,6 +6,7 @@ import {
   Post,
   Query,
   Delete,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -30,9 +31,14 @@ import {
 } from './dto/admin-fulfilment.dto';
 import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 import { OrderResponseDto } from '../../orders/dto/order-response.dto';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
 
 @ApiTags('Admin – Orders')
 @ApiBearerAuth('admin-jwt')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('ADMIN')
 @Controller('admin/orders')
 export class AdminOrdersController {
   constructor(private readonly service: AdminOrdersService) {}
