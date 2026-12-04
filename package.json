@@ -11,6 +11,7 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "generate:api": "npx orval --config orval.config.ts --watch",
+    "generate:certificates:bulk": "tsx scripts/generate-certificates-bulk.ts",
     "seed": "pnpm prisma db seed",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
@@ -25,6 +26,7 @@
     "generate:swagger": "SKIP_PRISMA_CONNECT=true ts-node --esm scripts/generate-swagger.ts"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^0.1.99",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.2",
     "@nestjs/core": "^11.0.1",
@@ -42,11 +44,11 @@
     "jsonwebtoken": "^9.0.2",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
+    "qrcode": "^1.5.4",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "swagger-ui-express": "^5.0.1",
-    "qrcode": "^1.5.4",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
@@ -72,9 +74,9 @@
     "ts-loader": "^9.5.2",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
+    "tsx": "^4.21.0",
     "typescript": "^5.7.3",
-    "typescript-eslint": "^8.20.0",
-    "@napi-rs/canvas": "^0.1.99"
+    "typescript-eslint": "^8.20.0"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
