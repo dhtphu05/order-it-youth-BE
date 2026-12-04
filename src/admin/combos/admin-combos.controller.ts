@@ -8,6 +8,7 @@ import {
   Post,
   Query,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import type { Express } from 'express';
@@ -23,6 +24,9 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { AdminCombosService } from './admin-combos.service';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
 import {
   AdminComboListQueryDto,
   AdminCreateComboDto,
@@ -32,6 +36,8 @@ import {
 @ApiTags('Admin – Combos')
 @ApiBearerAuth('admin-jwt')
 @Controller('admin/combos')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('ADMIN')
 export class AdminCombosController {
   constructor(private readonly service: AdminCombosService) {}
 

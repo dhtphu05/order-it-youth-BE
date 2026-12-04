@@ -8,6 +8,7 @@ import {
   Post,
   Query,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import type { Express } from 'express';
@@ -23,6 +24,9 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { AdminProductsService } from './admin-products.service';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
 import {
   AdminCreateProductDto,
   AdminCreateVariantDto,
@@ -34,6 +38,8 @@ import {
 @ApiTags('Admin – Products')
 @ApiBearerAuth('admin-jwt')
 @Controller('admin/products')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('ADMIN')
 export class AdminProductsController {
   constructor(private readonly service: AdminProductsService) {}
 
