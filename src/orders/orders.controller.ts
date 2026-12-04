@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   Post,
   Req,
@@ -66,6 +67,7 @@ export class OrdersController {
   }
 
   @Get(':code/payment-intent')
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Lấy thông tin thanh toán VietQR' })
   @ApiResponse({
     status: 200,
@@ -79,9 +81,10 @@ export class OrdersController {
   })
   @ApiResponse({
     status: 400,
-    description: 'ORDER_NOT_PENDING',
+    description: 'ORDER_NOT_PAYABLE',
     type: ErrorResponseDto,
   })
+  @ApiResponse({ status: 409, description: 'ORDER_CANCELLED', type: ErrorResponseDto })
   getPaymentIntent(@Param('code') code: string) {
     return this.ordersService.getPaymentIntent(code);
   }
@@ -90,6 +93,10 @@ export class OrdersController {
   @ApiOperation({
     summary: 'Tạo ảnh PNG VietQR từ số tiền và nội dung của đơn đã lưu',
   })
+  @ApiOkResponse({
+    content: { 'image/png': { schema: { type: 'string', format: 'binary' } } },
+  })
+  @ApiResponse({ status: 503, description: 'VIETQR_UNAVAILABLE', type: ErrorResponseDto })
   async getPaymentQr(@Param('code') code: string, @Res() response: Response) {
     const png = await this.ordersService.getPaymentQr(code);
     response.setHeader('Content-Type', 'image/png');

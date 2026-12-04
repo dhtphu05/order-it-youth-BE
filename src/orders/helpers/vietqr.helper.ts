@@ -6,15 +6,15 @@ import QRCode from 'qrcode';
 import sharp from 'sharp';
 
 const renderer = QRCode as {
-  toBuffer(
+  toString(
     text: string,
     options: {
-      type: 'png';
+      type: 'svg';
       errorCorrectionLevel: 'M';
       width: number;
       margin: number;
     },
-  ): Promise<Buffer>;
+  ): Promise<string>;
 };
 
 export type VietQrInput = {
@@ -78,13 +78,14 @@ export function buildVietQrPayload(input: VietQrInput): string {
   return payload + crc16(payload);
 }
 
-export function generateVietQrPng(input: VietQrInput): Promise<Buffer> {
-  return renderer.toBuffer(buildVietQrPayload(input), {
-    type: 'png',
+export async function generateVietQrPng(input: VietQrInput): Promise<Buffer> {
+  const svg = await renderer.toString(buildVietQrPayload(input), {
+    type: 'svg',
     errorCorrectionLevel: 'M',
     width: 768,
     margin: 4,
   });
+  return sharp(Buffer.from(svg)).png().toBuffer();
 }
 
 export async function generateVietQrServicePng(

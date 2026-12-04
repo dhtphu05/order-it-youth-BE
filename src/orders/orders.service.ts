@@ -148,7 +148,7 @@ export class OrdersService {
     if (existed?.order_code) {
       const order = await this.prisma.orders.findFirst({
         where: { code: existed.order_code },
-        include: { items: true },
+        include: { items: true, team: true },
       });
       if (order) {
         this.validateReplayCreator(order, creatorId, publicSale);
@@ -216,7 +216,10 @@ export class OrdersService {
           );
         }
 
-        if (BigInt(item.price_version) !== variant.price_version) {
+        if (
+          BigInt(item.price_version) !== variant.price_version ||
+          (publicSale && item.client_price_vnd != null && item.client_price_vnd !== variant.price_vnd)
+        ) {
           priceChangeItems.push({
             variant_id: variant.id,
             old_price_vnd: item.client_price_vnd ?? null,
@@ -452,7 +455,7 @@ export class OrdersService {
         if (existedKey?.order_code) {
           const found = await this.prisma.orders.findFirst({
             where: { code: existedKey.order_code },
-            include: { items: true },
+            include: { items: true, team: true },
           });
           if (found) {
             this.validateReplayCreator(found, creatorId, publicSale);

@@ -43,7 +43,7 @@ class SaleItemsConstraint implements ValidatorConstraintInterface {
 }
 
 export class PublicSaleDto {
-  @ApiProperty({ maxLength: 60 })
+  @ApiProperty({ minLength: 1, maxLength: 60 })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? normalizeCustomerName(value) : value,
   )
@@ -52,12 +52,18 @@ export class PublicSaleDto {
   @MaxLength(60)
   customer_name: string;
 
-  @ApiProperty({ minLength: 5, maxLength: 5, writeOnly: true })
+  @ApiProperty({
+    minLength: 5,
+    maxLength: 5,
+    pattern: '^[A-Z0-9]{5}$',
+    description: 'Mã do quản trị viên cấp cho TNV.',
+    writeOnly: true,
+  })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim().toUpperCase() : value,
   )
   @IsString()
-  @Matches(/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$/)
+  @Matches(/^[A-Z0-9]{5}$/)
   seller_code: string;
 
   @ApiProperty({ format: 'uuid' })

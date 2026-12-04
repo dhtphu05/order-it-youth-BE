@@ -11,6 +11,7 @@ const docsDir = path.resolve('docs');
 const outputPath = path.join(docsDir, 'swagger.json');
 
 async function bootstrap() {
+  process.env.SKIP_PRISMA_CONNECT = 'true';
   const app = await NestFactory.create(AppModule, { logger: false });
   app.setGlobalPrefix('api');
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
