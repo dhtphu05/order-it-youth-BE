@@ -1,10 +1,15 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import * as bcrypt from 'bcryptjs';
+import bcrypt from 'bcryptjs';
+import { validateSync } from 'class-validator';
 import { AuthService } from './auth.service';
+import { LoginDto } from './dto/login.dto';
 import { PrismaService } from '../prisma/prisma.service';
 
 describe('login account roles', () => {
+  const hashPassword = bcrypt as {
+    hashSync(value: string, rounds: number): string;
+  };
   const prisma = { users: { findUnique: jest.fn() } };
   const jwt = { signAsync: jest.fn().mockResolvedValue('signed-token') };
   const user = {
@@ -12,7 +17,7 @@ describe('login account roles', () => {
     full_name: 'Nhân viên',
     email: 'staff@example.test',
     phone: null,
-    password_hash: bcrypt.hashSync('synthetic-password', 4),
+    password_hash: hashPassword.hashSync('synthetic-password', 4),
     role: 'STAFF',
   };
   let service: AuthService;
@@ -47,6 +52,39 @@ describe('login account roles', () => {
       service.login(user.email, 'synthetic-password'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(jwt.signAsync).not.toHaveBeenCalled();
+  });
+
+  it('accepts a five-character confirmation code with a username', async () => {
+    const identifier = 'DHTPhu';
+    const password = 'AB2CD';
+    const credentials = Object.assign(new LoginDto(), {
+      email: identifier,
+      password,
+    });
+    expect(validateSync(credentials)).toHaveLength(0);
+
+    prisma.users.findUnique.mockResolvedValue({
+      ...user,
+      username: 'dhtphu',
+      password_hash: hashPassword.hashSync(password, 4),
+    });
+    await expect(service.login(identifier, password)).resolves.toMatchObject({
+      user: { id: user.id, email: user.email, role: 'STAFF' },
+    });
+    expect(prisma.users.findUnique).toHaveBeenCalledWith({
+      where: { username: 'dhtphu' },
+    });
+  });
+
+  it('keeps existing email credentials valid and rejects malformed usernames', () => {
+    const credentials = (email: string, password: string) =>
+      Object.assign(new LoginDto(), { email, password });
+
+    expect(
+      validateSync(credentials(user.email, 'synthetic-password')),
+    ).toHaveLength(0);
+    expect(validateSync(credentials('invalid user', 'AB2CD'))).toHaveLength(1);
+    expect(validateSync(credentials('dhtphu', 'AB2C'))).toHaveLength(1);
   });
 
   it.each([null, user])(
