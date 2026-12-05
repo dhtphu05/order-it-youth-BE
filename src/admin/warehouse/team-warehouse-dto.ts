@@ -1,0 +1,255 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  ArrayUnique,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+
+const maxQuantity = 2_147_483_647;
+const maxRows = 200;
+const dispatchActions = ['DISPATCH', 'NEEDS_STOCK', 'READY'] as const;
+const settlementActions = ['RETURN_CENTRAL', 'WRITE_OFF_DAMAGED'] as const;
+const mineFocusOptions = ['DELIVERY', 'PAYMENT', 'ALL'] as const;
+export const warehousePhases = [
+  'AT_CENTRAL',
+  'NEEDS_STOCK',
+  'AT_LEADER',
+  'AT_VOLUNTEER',
+  'DELIVERED',
+  'CANCELLED',
+  'NOT_BATCHED',
+] as const;
+export type WarehousePhase = (typeof warehousePhases)[number];
+
+function trimText({ value }: { value: unknown }) {
+  return typeof value === 'string' ? value.trim() : value;
+}
+
+function parseBoolean({ value }: { value: unknown }) {
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return value;
+}
+
+export class TeamWarehouseScopeDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  teamId!: string;
+}
+
+export class AdminWarehouseStockQueryDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  teamId?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  leaderId?: string;
+}
+
+export class AdminWarehouseBatchesQueryDto extends PaginationQueryDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  teamId?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  leaderId?: string;
+}
+
+export class TeamWarehousePageDto extends PaginationQueryDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  teamId!: string;
+}
+
+export class TeamWarehouseSearchDto extends TeamWarehousePageDto {
+  @ApiPropertyOptional({ maxLength: 160 })
+  @IsOptional()
+  @Transform(trimText)
+  @IsString()
+  @MaxLength(160)
+  q?: string;
+}
+
+export class TeamWarehouseOrdersQueryDto extends TeamWarehouseSearchDto {
+  @ApiPropertyOptional({ enum: warehousePhases })
+  @IsOptional()
+  @IsIn(warehousePhases)
+  phase?: WarehousePhase;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  volunteerId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(parseBoolean)
+  @IsBoolean()
+  pendingRecovery?: boolean;
+}
+
+export class TeamWarehouseMineQueryDto extends TeamWarehouseSearchDto {
+  @ApiPropertyOptional({ enum: mineFocusOptions, default: 'ALL' })
+  @IsOptional()
+  @IsIn(mineFocusOptions)
+  focus?: (typeof mineFocusOptions)[number];
+}
+
+export class TeamWarehouseStockOrdersQueryDto extends TeamWarehouseSearchDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  variantId!: string;
+}
+
+export class AdminWarehouseStockOrdersQueryDto extends TeamWarehouseStockOrdersQueryDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  leaderId!: string;
+}
+
+class WarehouseOrderIdsDto {
+  @ApiProperty({ type: [String], maxItems: maxRows, minItems: 1 })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(maxRows)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  orderIds!: string[];
+}
+
+export class CreateTeamWarehouseBatchDto extends WarehouseOrderIdsDto {
+  @ApiProperty({ maxLength: 120 })
+  @Transform(trimText)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  name!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  teamId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  leaderId!: string;
+}
+
+export class DispatchTeamWarehouseBatchDto extends WarehouseOrderIdsDto {
+  @ApiProperty({ enum: dispatchActions })
+  @IsIn(dispatchActions)
+  action!: (typeof dispatchActions)[number];
+}
+
+export class HandoverTeamWarehouseBatchDto extends WarehouseOrderIdsDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  volunteerId!: string;
+}
+
+export class CancelWarehouseBombDto {
+  @ApiProperty({ maxLength: 500 })
+  @Transform(trimText)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason!: string;
+}
+
+class RecoverWarehouseItemDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  variantId!: string;
+
+  @ApiProperty({ minimum: 0, maximum: maxQuantity })
+  @IsInt()
+  @Min(0)
+  @Max(maxQuantity)
+  good!: number;
+
+  @ApiProperty({ minimum: 0, maximum: maxQuantity })
+  @IsInt()
+  @Min(0)
+  @Max(maxQuantity)
+  damaged!: number;
+}
+
+class SettleWarehouseItemDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  variantId!: string;
+
+  @ApiProperty({ minimum: 1, maximum: maxQuantity })
+  @IsInt()
+  @Min(1)
+  @Max(maxQuantity)
+  quantity!: number;
+}
+
+export class RecoverWarehouseOrderDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  requestId!: string;
+
+  @ApiProperty({
+    type: [RecoverWarehouseItemDto],
+    maxItems: maxRows,
+    minItems: 1,
+  })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(maxRows)
+  @ArrayUnique((item: RecoverWarehouseItemDto) => item?.variantId)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => RecoverWarehouseItemDto)
+  items!: RecoverWarehouseItemDto[];
+}
+
+export class SettleWarehouseStockDto extends TeamWarehouseScopeDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  leaderId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  requestId!: string;
+
+  @ApiProperty({ enum: settlementActions })
+  @IsIn(settlementActions)
+  action!: (typeof settlementActions)[number];
+
+  @ApiProperty({
+    type: [SettleWarehouseItemDto],
+    maxItems: maxRows,
+    minItems: 1,
+  })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(maxRows)
+  @ArrayUnique((item: SettleWarehouseItemDto) => item?.variantId)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => SettleWarehouseItemDto)
+  items!: SettleWarehouseItemDto[];
+}

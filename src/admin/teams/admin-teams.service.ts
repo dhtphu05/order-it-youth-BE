@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { assertNoWarehouseHoldings } from '../warehouse/warehouse-membership';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -11,6 +12,7 @@ import {
   AdminTeamListQueryDto,
   AdminTeamResponseDto,
   AdminUpdateTeamDto,
+  AdminUpdateTeamMemberDto,
 } from './dto/admin-team.dto';
 
 type TeamWithMembers = Prisma.teamsGetPayload<{
@@ -105,10 +107,8 @@ export class AdminTeamsService {
     }
 
     try {
-      await this.prisma.teams.update({
-        where: { id },
-        data,
-      });
+      if (dto.isActive === false) await this.updateInactiveTeam(id, data);
+      else await this.prisma.teams.update({ where: { id }, data });
       return this.get(id);
     } catch (error) {
       this.handleTeamUniqueErrors(error);
@@ -118,10 +118,7 @@ export class AdminTeamsService {
 
   async disable(id: string) {
     await this.ensureTeamExists(id);
-    await this.prisma.teams.update({
-      where: { id },
-      data: { is_active: false },
-    });
+    await this.updateInactiveTeam(id, { is_active: false });
     return { ok: true };
   }
 
@@ -150,21 +147,43 @@ export class AdminTeamsService {
     return this.get(teamId);
   }
 
-  async removeMember(teamId: string, memberId: string) {
-    const member = await this.prisma.team_members.findUnique({
-      where: { id: memberId },
+  async updateMemberRole(teamId: string, memberId: string, dto: AdminUpdateTeamMemberDto) {
+    await this.prisma.$transaction(async (tx) => {
+      const member = await this.lockMember(tx, teamId, memberId);
+      if (member.role === 'MANAGER' && dto.role === 'STAFF') {
+        await assertNoWarehouseHoldings(tx, { teamId, userId: member.user_id, leaderOnly: true });
+      }
+      await tx.team_members.update({ where: { id: member.id }, data: { role: dto.role } });
     });
-    if (!member || member.team_id !== teamId) {
-      throw new NotFoundException({
-        error_code: 'TEAM_MEMBER_NOT_FOUND',
-        message: 'Team member not found for this team.',
-      });
-    }
+    return this.get(teamId);
+  }
 
-    await this.prisma.team_members.delete({
-      where: { id: memberId },
+  async removeMember(teamId: string, memberId: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const member = await this.lockMember(tx, teamId, memberId);
+      await assertNoWarehouseHoldings(tx, { teamId, userId: member.user_id });
+      await tx.team_members.delete({ where: { id: member.id } });
     });
     return { ok: true };
+  }
+
+  private async lockMember(tx: Prisma.TransactionClient, teamId: string, memberId: string) {
+    const [member] = await tx.$queryRaw<{ id: string; user_id: string; role: string }[]>`
+      SELECT id, user_id, role FROM team_members
+      WHERE id = ${memberId}::uuid AND team_id = ${teamId}::uuid FOR UPDATE
+    `;
+    if (!member) {
+      throw new NotFoundException({ error_code: 'TEAM_MEMBER_NOT_FOUND', message: 'Không tìm thấy thành viên của đội.' });
+    }
+    return member;
+  }
+
+  private async updateInactiveTeam(id: string, data: Prisma.teamsUpdateInput) {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM teams WHERE id = ${id}::uuid FOR UPDATE`;
+      await assertNoWarehouseHoldings(tx, { teamId: id });
+      await tx.teams.update({ where: { id }, data });
+    });
   }
 
   private teamInclude() {

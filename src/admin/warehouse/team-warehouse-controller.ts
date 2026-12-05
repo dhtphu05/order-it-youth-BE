@@ -1,0 +1,241 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import type { AuthenticatedUser } from '../../auth/authenticated-user';
+import { CurrentUser } from '../../auth/current-user.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import {
+  AdminWarehouseBatchesQueryDto,
+  AdminWarehouseStockOrdersQueryDto,
+  AdminWarehouseStockQueryDto,
+  CancelWarehouseBombDto,
+  CreateTeamWarehouseBatchDto,
+  DispatchTeamWarehouseBatchDto,
+  HandoverTeamWarehouseBatchDto,
+  RecoverWarehouseOrderDto,
+  SettleWarehouseStockDto,
+  TeamWarehouseMineQueryDto,
+  TeamWarehouseOrdersQueryDto,
+  TeamWarehousePageDto,
+  TeamWarehouseScopeDto,
+  TeamWarehouseSearchDto,
+  TeamWarehouseStockOrdersQueryDto,
+} from './team-warehouse-dto';
+import { TeamWarehouseCommands } from './team-warehouse-commands.service';
+import { TeamWarehouseReadService } from './team-warehouse-read.service';
+
+@ApiTags('Admin – Team warehouse')
+@ApiBearerAuth('admin-jwt')
+@Controller('admin/warehouse/team-flow')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('ADMIN')
+export class AdminTeamWarehouseController {
+  constructor(
+    private readonly read: TeamWarehouseReadService,
+    private readonly commands: TeamWarehouseCommands,
+  ) {}
+
+  @Get('options')
+  options() {
+    return this.read.options();
+  }
+
+  @Get('candidates')
+  candidates(@Query() query: TeamWarehouseSearchDto) {
+    return this.read.candidates(query);
+  }
+
+  @Get('batches')
+  batches(@Query() query: AdminWarehouseBatchesQueryDto) {
+    return this.read.batches(query);
+  }
+
+  @Post('batches')
+  create(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() input: CreateTeamWarehouseBatchDto,
+  ) {
+    return this.commands.create(user.id, input);
+  }
+
+  @Get('batches/:id')
+  batch(@Param('id', ParseUUIDPipe) id: string) {
+    return this.read.batch(id);
+  }
+
+  @Post('batches/:id/dispatch')
+  @HttpCode(HttpStatus.OK)
+  dispatch(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: DispatchTeamWarehouseBatchDto,
+  ) {
+    return this.commands.adminDispatch(user.id, id, input);
+  }
+
+  @Get('stock')
+  stock(@Query() query: AdminWarehouseStockQueryDto) {
+    return this.read.stock(query);
+  }
+
+  @Get('stock/orders')
+  stockOrders(@Query() query: AdminWarehouseStockOrdersQueryDto) {
+    return this.read.heldOrders(query, query.leaderId);
+  }
+
+  @Post('stock/settle')
+  @HttpCode(HttpStatus.OK)
+  settle(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() input: SettleWarehouseStockDto,
+  ) {
+    const { teamId, leaderId, ...settlement } = input;
+    return this.commands.settle(user.id, teamId, leaderId, settlement);
+  }
+}
+
+@ApiTags('Team – Warehouse')
+@ApiBearerAuth('admin-jwt')
+@Controller('team/warehouse')
+@UseGuards(JwtAuthGuard)
+export class TeamWarehouseController {
+  constructor(
+    private readonly read: TeamWarehouseReadService,
+    private readonly commands: TeamWarehouseCommands,
+  ) {}
+
+  @Get('access')
+  access(@CurrentUser() user: AuthenticatedUser) {
+    return this.read.access(user.id);
+  }
+
+  @Get('batches')
+  async batches(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: TeamWarehousePageDto,
+  ) {
+    await this.read.requireMembership(user.id, query.teamId, true);
+    return this.read.batches({ ...query, leaderId: user.id });
+  }
+
+  @Get('batches/:id')
+  async batch(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() { teamId }: TeamWarehouseScopeDto,
+  ) {
+    await this.read.requireMembership(user.id, teamId, true);
+    return this.read.batch(id, { teamId, leaderId: user.id });
+  }
+
+  @Get('orders')
+  async orders(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: TeamWarehouseOrdersQueryDto,
+  ) {
+    await this.read.requireMembership(user.id, query.teamId, true);
+    return this.read.orders(query, user.id);
+  }
+
+  @Get('stock')
+  async stock(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() { teamId }: TeamWarehouseScopeDto,
+  ) {
+    await this.read.requireMembership(user.id, teamId, true);
+    return this.read.stock({ teamId, leaderId: user.id });
+  }
+
+  @Get('stock/orders')
+  async stockOrders(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: TeamWarehouseStockOrdersQueryDto,
+  ) {
+    await this.read.requireMembership(user.id, query.teamId, true);
+    return this.read.heldOrders(query, user.id);
+  }
+
+  @Get('members')
+  async members(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() { teamId }: TeamWarehouseScopeDto,
+  ) {
+    await this.read.requireMembership(user.id, teamId, true);
+    return this.read.members(teamId);
+  }
+
+  @Post('batches/:id/handover')
+  @HttpCode(HttpStatus.OK)
+  handover(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() { teamId }: TeamWarehouseScopeDto,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: HandoverTeamWarehouseBatchDto,
+  ) {
+    return this.commands.handover(user.id, teamId, id, input);
+  }
+
+  @Post('orders/:id/bomb')
+  @HttpCode(HttpStatus.OK)
+  bomb(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() { teamId }: TeamWarehouseScopeDto,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: CancelWarehouseBombDto,
+  ) {
+    return this.commands.cancelBomb(user.id, teamId, id, input);
+  }
+
+  @Post('orders/:id/report-refusal')
+  @HttpCode(HttpStatus.OK)
+  reportRefusal(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() { teamId }: TeamWarehouseScopeDto,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: CancelWarehouseBombDto,
+  ) {
+    return this.commands.reportPaidRefusal(user.id, teamId, id, input.reason);
+  }
+
+  @Post('orders/:id/recover')
+  @HttpCode(HttpStatus.OK)
+  recover(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() { teamId }: TeamWarehouseScopeDto,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: RecoverWarehouseOrderDto,
+  ) {
+    return this.commands.recover(user.id, teamId, id, input);
+  }
+
+  @Get('mine')
+  async mine(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: TeamWarehouseMineQueryDto,
+  ) {
+    await this.read.requireMembership(user.id, query.teamId);
+    return this.read.mine(query, user.id);
+  }
+
+  @Post('orders/:id/delivered')
+  @HttpCode(HttpStatus.OK)
+  delivered(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() { teamId }: TeamWarehouseScopeDto,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.commands.delivered(user.id, teamId, id);
+  }
+}

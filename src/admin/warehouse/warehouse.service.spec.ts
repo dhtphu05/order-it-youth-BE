@@ -1,76 +1,63 @@
 import { ConflictException } from '@nestjs/common';
 import type { PrismaService } from '../../prisma/prisma.service';
+import { WarehouseController } from './warehouse.controller';
 import { WarehouseService } from './warehouse.service';
 
-const actor = { id: 'warehouse-user', full_name: 'Thủ kho' };
-const recordedAt = new Date('2026-12-05T03:00:00Z');
-
-function row(id: string, status: 'WAITING' | 'NEEDS_STOCK' | 'HANDED_OVER') {
-  return {
-    id,
-    order_id: id,
-    code: id,
-    recipient_id: 'volunteer',
-    recipient_name: 'TNV nhận hàng',
-    status,
-    order: { order_status: 'PAID', payment_status: 'SUCCESS' },
-    handed_over_at: status === 'HANDED_OVER' ? recordedAt : null,
-    handed_over_by: status === 'HANDED_OVER' ? actor.full_name : null,
-    items: [],
-  };
-}
-
-function fixture(rows: ReturnType<typeof row>[]) {
-  const orderRows = {
-    findMany: jest.fn().mockResolvedValue(rows),
-    updateMany: jest.fn(),
-  };
-  const tx = {
-    $queryRaw: jest.fn(),
-    warehouse_batch_orders: orderRows,
-  };
-  const db = {
-    $transaction: (work: (client: typeof tx) => Promise<unknown>) => work(tx),
-    warehouse_batches: {
-      findUnique: jest.fn().mockResolvedValue({
-        id: 'batch',
-        name: 'Đợt sáng',
-        created_at: recordedAt,
-        orders: rows,
+describe('legacy warehouse history', () => {
+  it('keeps actual TNV and timestamp and carries the link for converted orders', async () => {
+    const recordedAt = new Date('2026-12-05T03:00:00Z');
+    const rows = [
+      {
+        id: 'old-row',
+        code: 'OLD-HANDED',
+        order_id: 'order',
+        recipient_id: 'volunteer',
+        recipient_name: 'TNV trước đây',
+        status: 'HANDED_OVER',
+        handed_over_at: recordedAt,
+        handed_over_by: 'Thủ kho',
+        order: null,
+        items: [],
+      },
+      {
+        id: 'moved-row',
+        code: 'OLD-WAITING',
+        order_id: null,
+        status: 'WAITING',
+        order: null,
+        items: [],
+        legacy_moved_to_batch_id: 'new-batch',
+      },
+    ];
+    const findUnique = jest.fn().mockResolvedValue({
+      id: 'old-batch',
+      name: 'Đợt cũ',
+      created_at: recordedAt,
+      orders: rows,
+    });
+    const service = new WarehouseService({
+      warehouse_batches: { findUnique },
+    } as unknown as PrismaService);
+    const history = await service.batch('old-batch');
+    expect(findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'old-batch', workflow_version: 1 },
       }),
-    },
-  };
-  return {
-    service: new WarehouseService(db as unknown as PrismaService),
-    writes: orderRows.updateMany,
-  };
-}
-
-describe('warehouse handover safeguards', () => {
-  it('rejects the entire group when one selected order still needs stock', async () => {
-    const { service, writes } = fixture([
-      row('ready', 'WAITING'),
-      row('short', 'NEEDS_STOCK'),
-    ]);
-    await expect(
-      service.updateOrders(
-        'batch',
-        { rowIds: ['ready', 'short'], status: 'HANDED_OVER' },
-        actor,
-      ),
-    ).rejects.toBeInstanceOf(ConflictException);
-    expect(writes).not.toHaveBeenCalled();
+    );
+    expect(history.handed_over).toBe(1);
+    expect(history.orders[0]).toMatchObject({
+      recipient_name: 'TNV trước đây',
+      handed_over_at: recordedAt.toISOString(),
+    });
+    expect(history.orders[1]).toMatchObject({
+      unavailable: true,
+      moved_to_batch_id: 'new-batch',
+    });
   });
 
-  it('leaves the actor and timestamp intact on handover retry', async () => {
-    const { service, writes } = fixture([row('ready', 'HANDED_OVER')]);
-    const updated = await service.updateOrders(
-      'batch',
-      { rowIds: ['ready'], status: 'HANDED_OVER' },
-      { id: 'another-user', full_name: 'Người khác' },
-    );
-    expect(updated.orders[0].handed_over_at).toBe(recordedAt.toISOString());
-    expect(updated.orders[0].handed_over_by).toBe(actor.full_name);
-    expect(writes).not.toHaveBeenCalled();
+  it('routes legacy writers to the team warehouse flow', () => {
+    const controller = new WarehouseController({} as WarehouseService);
+    expect(() => controller.create()).toThrow(ConflictException);
+    expect(() => controller.updateOrders()).toThrow(ConflictException);
   });
 });

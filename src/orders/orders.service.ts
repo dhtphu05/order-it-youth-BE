@@ -358,7 +358,7 @@ export class OrdersService {
           const { creator, teamId, source } = await this.resolveCreatorAssignment(
             tx, creatorId, dto.team_ref_code, publicSale,
           );
-          for (const requirement of variantRequirements.values()) {
+          for (const [, requirement] of [...variantRequirements].sort(([left], [right]) => left.localeCompare(right))) {
             const updateResult = await tx.product_variants.updateMany({
               where: {
                 id: requirement.variant.id,

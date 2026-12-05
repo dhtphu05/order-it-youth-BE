@@ -1,3 +1,5 @@
+import { assertWarehouseAllowsDelete } from '../admin/warehouse/warehouse-legacy-policy';
+import { lockPaymentOrder } from '../orders/helpers/lock-payment-order.helper';
 import {
   ForbiddenException,
   ConflictException,
@@ -156,6 +158,7 @@ export class TeamOrdersService {
         payments: true,
         shipment: true,
         team: true,
+        warehouse_batch_order: { select: { batch: { select: { workflow_version: true } } } },
       },
     });
 
@@ -167,7 +170,10 @@ export class TeamOrdersService {
       throw new ForbiddenException('ORDER_NOT_IN_TEAM');
     }
 
-    return this.toOrderResponseDto(order);
+    return {
+      ...this.toOrderResponseDto(order),
+      warehouse_workflow_version: order.warehouse_batch_order?.batch.workflow_version,
+    };
   }
 
   async deleteOrder(teamIds: string[], code: string, isAdmin?: boolean) {
@@ -188,8 +194,13 @@ export class TeamOrdersService {
         message: 'Đơn TNV cần được giữ để đối soát. Hãy liên hệ quản trị viên để hủy đơn chưa thanh toán.' });
     }
 
-    await this.prisma.orders.delete({
-      where: { code },
+    await this.prisma.$transaction(async (tx) => {
+      const current = await lockPaymentOrder(tx, order.id);
+      if (!isAdmin && (!current.team_id || !teamIds.includes(current.team_id))) {
+        throw new ForbiddenException('ORDER_NOT_IN_TEAM');
+      }
+      await assertWarehouseAllowsDelete(tx, order.id);
+      await tx.orders.delete({ where: { code } });
     });
 
     return { ok: true, message: 'Order deleted successfully' };

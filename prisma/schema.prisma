@@ -183,6 +183,8 @@ model product_variants {
   cart_items       cart_items[]
   order_items      order_items[]
   stock_movements  stock_movements[]
+  warehouse_lines warehouse_order_lines[]
+  warehouse_team_stock warehouse_team_stock[]
 
   @@unique([product_id, sku])
   @@index([sku], map: "idx_variant_sku")
@@ -443,9 +445,14 @@ model warehouse_batches {
   name               String                   @db.VarChar(120)
   created_at         DateTime                 @default(now()) @db.Timestamptz
   created_by_user_id String                   @db.Uuid
+  workflow_version   Int                      @default(1)
+  team_id            String?                  @db.Uuid
+  leader_id          String?                  @db.Uuid
+  leader_name        String?                  @db.VarChar(120)
   orders             warehouse_batch_orders[]
 
   @@index([created_at], map: "idx_warehouse_batches_created_at")
+  @@index([team_id, leader_id, created_at], map: "idx_warehouse_batches_team_leader")
 }
 
 model warehouse_batch_orders {
@@ -463,10 +470,49 @@ model warehouse_batch_orders {
   handed_over_at         DateTime?                 @db.Timestamptz
   handed_over_by_user_id String?                   @db.Uuid
   handed_over_by         String?                   @db.VarChar(120)
+  volunteer_id           String?                   @db.Uuid
+  volunteer_name         String?                   @db.VarChar(120)
+  volunteer_handed_over_at DateTime?                @db.Timestamptz
+  customer_handed_over_at DateTime?                 @db.Timestamptz
+  bombed_at               DateTime?                 @db.Timestamptz
+  legacy_moved_to_batch_id String?                  @db.Uuid
   batch                  warehouse_batches        @relation(fields: [batch_id], references: [id], onDelete: Cascade)
   order                  orders?                  @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  lines                  warehouse_order_lines[]
 
   @@index([batch_id], map: "idx_warehouse_batch_orders_batch_id")
+  @@index([volunteer_id], map: "idx_warehouse_batch_orders_volunteer")
+}
+
+model warehouse_order_lines {
+  row_id                 String                 @db.Uuid
+  variant_id             String                 @db.Uuid
+  name                   String                 @db.Text
+  sku                    String                 @db.VarChar(60)
+  quantity               Int
+  team_allocated_qty     Int                    @default(0)
+  central_qty            Int                    @default(0)
+  leader_qty             Int                    @default(0)
+  volunteer_qty          Int                    @default(0)
+  customer_qty           Int                    @default(0)
+  recovered_good_qty     Int                    @default(0)
+  recovered_damaged_qty  Int                    @default(0)
+  released_central_qty   Int                    @default(0)
+  row                    warehouse_batch_orders @relation(fields: [row_id], references: [id], onDelete: Cascade)
+  variant                product_variants       @relation(fields: [variant_id], references: [id], onDelete: Restrict)
+
+  @@id([row_id, variant_id])
+}
+
+model warehouse_team_stock {
+  team_id     String           @db.Uuid
+  leader_id   String           @db.Uuid
+  variant_id  String           @db.Uuid
+  good_qty    Int              @default(0)
+  damaged_qty Int              @default(0)
+  variant     product_variants @relation(fields: [variant_id], references: [id], onDelete: Restrict)
+
+  @@id([team_id, leader_id, variant_id])
 }
 
 model stock_movements {

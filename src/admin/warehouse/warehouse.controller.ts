@@ -1,6 +1,6 @@
 import {
-  Body,
   Controller,
+  ConflictException,
   Get,
   Param,
   ParseUUIDPipe,
@@ -10,17 +10,11 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import type { AuthenticatedUser } from '../../auth/authenticated-user';
-import { CurrentUser } from '../../auth/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
-import {
-  CreateWarehouseBatchDto,
-  UpdateWarehouseOrdersDto,
-  WarehouseCandidatesQueryDto,
-} from './warehouse.dto';
+import { WarehouseCandidatesQueryDto } from './warehouse.dto';
 import { WarehouseService } from './warehouse.service';
 
 @ApiTags('Admin – Warehouse')
@@ -42,11 +36,8 @@ export class WarehouseController {
   }
 
   @Post('batches')
-  create(
-    @Body() input: CreateWarehouseBatchDto,
-    @CurrentUser() actor: AuthenticatedUser,
-  ) {
-    return this.warehouse.create(input, actor);
+  create() {
+    throw new ConflictException('Hãy chốt đợt từ màn Bàn giao kho qua trưởng nhóm.');
   }
 
   @Get('batches/:id')
@@ -55,11 +46,7 @@ export class WarehouseController {
   }
 
   @Patch('batches/:id/orders')
-  updateOrders(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() input: UpdateWarehouseOrdersDto,
-    @CurrentUser() actor: AuthenticatedUser,
-  ) {
-    return this.warehouse.updateOrders(id, input, actor);
+  updateOrders() {
+    throw new ConflictException('Chuyển đơn chưa giao sang đợt của trưởng nhóm để tiếp tục.');
   }
 }

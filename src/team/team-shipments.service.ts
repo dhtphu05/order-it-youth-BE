@@ -1,3 +1,4 @@
+import { assertLegacyFulfilment, teamWarehouseOrderFilter } from '../admin/warehouse/warehouse-legacy-policy';
 import {
   ConflictException,
   ForbiddenException,
@@ -69,6 +70,7 @@ export class TeamShipmentsService {
 
     const where: Prisma.ordersWhereInput = {
       ...(isAdmin ? { team_id: { not: null } } : { team_id: { in: teamIds } }),
+      NOT: teamWarehouseOrderFilter,
       order_status: { notIn: [OrderStatus.FULFILLED, OrderStatus.CANCELLED] },
       OR: [
         // Case 1: No shipment record created yet (Implicitly PENDING & Unassigned)
@@ -109,21 +111,22 @@ export class TeamShipmentsService {
     const { page = 1, limit = 20, status, q } = query;
     const skip = (page - 1) * limit;
 
-    const where: Prisma.shipmentsWhereInput = {
-      assigned_user_id: userId,
-      ...(!teamContext.isAdmin ? { order: { team_id: { in: teamContext.teamIds } } } : {}),
+    const orderWhere: Prisma.ordersWhereInput = {
+      NOT: teamWarehouseOrderFilter,
+      ...(!teamContext.isAdmin ? { team_id: { in: teamContext.teamIds } } : {}),
     };
+    const where: Prisma.shipmentsWhereInput = { assigned_user_id: userId, order: orderWhere };
 
     if (status) {
       where.status = status;
     }
 
     if (q) {
-      where.order = { ...(!teamContext.isAdmin ? { team_id: { in: teamContext.teamIds } } : {}), OR: [
+      orderWhere.OR = [
         { code: { contains: q, mode: 'insensitive' } },
         { full_name: { contains: q, mode: 'insensitive' } },
         { phone: { contains: q, mode: 'insensitive' } },
-      ] };
+      ];
     }
 
     const [total, shipments] = await this.prisma.$transaction([
@@ -166,6 +169,7 @@ export class TeamShipmentsService {
       data: { ...orderData, updated_at: new Date() },
     });
     if (updated.count !== 1) throw new ConflictException('DELIVERY_STATE_CHANGED');
+    await assertLegacyFulfilment(database, order.id);
   }
 
   private async updateShipmentState(
@@ -326,6 +330,7 @@ export class TeamShipmentsService {
         data: orderData,
       });
       if (updatedOrder.count !== 1) throw new ConflictException('DELIVERY_STATE_CHANGED');
+      await assertLegacyFulfilment(database, order.id);
 
       const updatedShipment = await database.shipments.updateMany({
         where: {

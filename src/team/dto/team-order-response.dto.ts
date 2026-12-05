@@ -23,6 +23,9 @@ class TeamOrderShipmentDto {
 }
 
 export class TeamOrderResponseDto extends OrderResponseDto {
+  @ApiPropertyOptional()
+  warehouse_workflow_version?: number;
+
   @ApiPropertyOptional({ type: String, format: 'date-time' })
   created_at?: Date;
 

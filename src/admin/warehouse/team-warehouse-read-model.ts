@@ -1,0 +1,348 @@
+import {
+  OrderStatus,
+  payment_status,
+  Prisma,
+  warehouse_handover_status as Status,
+} from '@prisma/client';
+import { paidRefusalPrefix } from './team-warehouse-stock';
+import type { WarehousePhase } from './team-warehouse-dto';
+
+export const linkedOrder = {
+  id: true,
+  code: true,
+  full_name: true,
+  order_status: true,
+  payment_status: true,
+  stock_restored_at: true,
+  grand_total_vnd: true,
+  seller_user_id: true,
+  seller_name_snapshot: true,
+  updated_at: true,
+  fulfilled_at: true,
+  delivery_failed_reason: true,
+  cancelled_at: true,
+  cancelled_reason: true,
+  seller: { select: { full_name: true } },
+  shipment: { select: { assigned_user_id: true, assigned_name: true } },
+  payments: {
+    where: { status: payment_status.SUCCESS },
+    select: { provider_payload: true },
+    orderBy: [{ paid_at: 'desc' }, { id: 'asc' }],
+    take: 1,
+  },
+} satisfies Prisma.ordersSelect;
+
+type LinkedOrder = Prisma.ordersGetPayload<{ select: typeof linkedOrder }>;
+
+const phaseState = {
+  status: true,
+  volunteer_handed_over_at: true,
+  customer_handed_over_at: true,
+  bombed_at: true,
+} satisfies Prisma.warehouse_batch_ordersSelect;
+
+export const warehouseBatchScope = {
+  id: true,
+  name: true,
+  created_at: true,
+  team_id: true,
+  leader_id: true,
+  leader_name: true,
+} satisfies Prisma.warehouse_batchesSelect;
+
+type WarehouseBatchScope = Prisma.warehouse_batchesGetPayload<{
+  select: typeof warehouseBatchScope;
+}>;
+
+export const warehouseBatchSummarySelection = {
+  ...warehouseBatchScope,
+  orders: {
+    select: { ...phaseState, order: { select: { order_status: true } } },
+  },
+} satisfies Prisma.warehouse_batchesSelect;
+
+export const warehouseOrderSelection = {
+  ...phaseState,
+  id: true,
+  order_id: true,
+  batch_id: true,
+  code: true,
+  customer_name: true,
+  team_name: true,
+  recipient_id: true,
+  recipient_name: true,
+  volunteer_id: true,
+  volunteer_name: true,
+  payment_status: true,
+  handed_over_at: true,
+  order: { select: linkedOrder },
+  lines: { orderBy: [{ name: 'asc' }, { variant_id: 'asc' }] },
+} satisfies Prisma.warehouse_batch_ordersSelect;
+
+type SelectedWarehouseOrder = Prisma.warehouse_batch_ordersGetPayload<{
+  select: typeof warehouseOrderSelection;
+}>;
+type PhaseState = Pick<SelectedWarehouseOrder, keyof typeof phaseState> & {
+  order: { order_status: OrderStatus } | null;
+};
+
+export type WarehouseItem = {
+  variantId: string;
+  name: string;
+  sku: string | null;
+  quantity: number;
+  teamSupply: number;
+  centralRemaining: number;
+  leaderHeld: number;
+  volunteerHeld: number;
+  recoverableQty: number;
+  recoveredGood: number;
+  recoveredDamaged: number;
+  customerReceived: number;
+};
+
+export function warehouseOrderPhase(row: PhaseState): WarehousePhase {
+  if (row.bombed_at || row.order?.order_status === OrderStatus.CANCELLED)
+    return 'CANCELLED';
+  if (
+    row.customer_handed_over_at ||
+    row.order?.order_status === OrderStatus.FULFILLED
+  )
+    return 'DELIVERED';
+  if (row.volunteer_handed_over_at) return 'AT_VOLUNTEER';
+  if (row.status === Status.HANDED_OVER) return 'AT_LEADER';
+  if (row.status === Status.NEEDS_STOCK) return 'NEEDS_STOCK';
+  return 'AT_CENTRAL';
+}
+
+const emptyCounts = {
+  AT_CENTRAL: 0,
+  NEEDS_STOCK: 0,
+  AT_LEADER: 0,
+  AT_VOLUNTEER: 0,
+  DELIVERED: 0,
+  CANCELLED: 0,
+  NOT_BATCHED: 0,
+};
+
+export function summarizeWarehouseBatch(
+  batch: WarehouseBatchScope & { orders: PhaseState[] },
+  teamName: string | null,
+) {
+  const counts = { ...emptyCounts };
+  for (const row of batch.orders) counts[warehouseOrderPhase(row)]++;
+  return {
+    id: batch.id,
+    name: batch.name,
+    createdAt: batch.created_at.toISOString(),
+    teamId: batch.team_id,
+    teamName,
+    leaderId: batch.leader_id,
+    leaderName: batch.leader_name,
+    totalOrders: batch.orders.length,
+    atCentral: counts.AT_CENTRAL + counts.NEEDS_STOCK,
+    needsStock: counts.NEEDS_STOCK,
+    atLeader: counts.AT_LEADER,
+    atVolunteer: counts.AT_VOLUNTEER,
+    delivered: counts.DELIVERED,
+    cancelled: counts.CANCELLED,
+  };
+}
+
+function volunteerIdentity(
+  order: LinkedOrder | null,
+  row = null as SelectedWarehouseOrder | null,
+) {
+  return {
+    id:
+      order?.seller_user_id ??
+      order?.shipment?.assigned_user_id ??
+      row?.recipient_id ??
+      null,
+    name:
+      order?.seller_name_snapshot ??
+      order?.seller?.full_name ??
+      order?.shipment?.assigned_name ??
+      row?.recipient_name ??
+      null,
+  };
+}
+
+function paymentSource(order: LinkedOrder | null) {
+  const payload = order?.payments[0]?.provider_payload;
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    !Array.isArray(payload) &&
+    payload.source === 'VOLUNTEER_CONFIRMATION'
+  ) {
+    return 'VOLUNTEER_CONFIRMATION' as const;
+  }
+  return undefined;
+}
+
+function commonOrderView(order: LinkedOrder | null, phase: WarehousePhase) {
+  return {
+    amountVnd: order?.grand_total_vnd ?? null,
+    paymentSource: paymentSource(order),
+    phase,
+    updatedAt: order?.updated_at.toISOString() ?? null,
+    cancelledReason: order?.cancelled_reason ?? null,
+  };
+}
+
+function mayConfirmPayment(
+  order: LinkedOrder | null,
+  actorId: string | null,
+  holderId: string | null,
+) {
+  return Boolean(
+    actorId &&
+      order?.payment_status === payment_status.PENDING &&
+      order.order_status !== OrderStatus.CANCELLED &&
+      order.grand_total_vnd > 0 &&
+      !order.stock_restored_at &&
+      (order.seller_user_id ?? holderId) === actorId,
+  );
+}
+
+export function readWarehouseOrder(
+  row: SelectedWarehouseOrder,
+  actorId: string | null = null,
+) {
+  const { order } = row;
+  const phase = warehouseOrderPhase(row);
+  const suggested = volunteerIdentity(order, row);
+  const items: WarehouseItem[] = row.lines.map((line) => ({
+    variantId: line.variant_id,
+    name: line.name,
+    sku: line.sku,
+    quantity: line.quantity,
+    teamSupply: line.team_allocated_qty,
+    centralRemaining: line.central_qty,
+    leaderHeld: line.leader_qty,
+    volunteerHeld: line.volunteer_qty,
+    recoverableQty: phase === 'CANCELLED' ? line.volunteer_qty : 0,
+    recoveredGood: line.recovered_good_qty,
+    recoveredDamaged: line.recovered_damaged_qty,
+    customerReceived: line.customer_qty,
+  }));
+  const hasVolunteerHoldings = items.some((item) => item.volunteerHeld > 0);
+  const resolvedPaymentStatus = order?.payment_status ?? row.payment_status;
+  return {
+    ...commonOrderView(order, phase),
+    id: row.order_id ?? row.id,
+    batchId: row.batch_id,
+    code: row.code,
+    customerName: row.customer_name,
+    paymentStatus: resolvedPaymentStatus,
+    volunteerId: row.volunteer_id,
+    volunteerName: row.volunteer_name,
+    suggestedVolunteerId: suggested.id,
+    suggestedVolunteerName: suggested.name,
+    leaderHandedOverAt: row.handed_over_at?.toISOString() ?? null,
+    volunteerHandedOverAt: row.volunteer_handed_over_at?.toISOString() ?? null,
+    customerHandedOverAt:
+      row.customer_handed_over_at?.toISOString() ??
+      order?.fulfilled_at?.toISOString() ??
+      null,
+    bombedAt: row.bombed_at?.toISOString() ?? null,
+    canConfirmPayment: mayConfirmPayment(order, actorId, row.volunteer_id),
+    canDeliver: Boolean(
+      actorId &&
+        row.volunteer_id === actorId &&
+        phase === 'AT_VOLUNTEER' &&
+        hasVolunteerHoldings,
+    ),
+    canCancelBomb: Boolean(
+      order &&
+        !order.stock_restored_at &&
+        phase !== 'CANCELLED' &&
+        phase !== 'DELIVERED' &&
+        resolvedPaymentStatus === payment_status.PENDING,
+    ),
+    refusalReason:
+      phase === 'AT_VOLUNTEER' &&
+      order?.delivery_failed_reason?.startsWith(paidRefusalPrefix)
+        ? order.delivery_failed_reason.slice(paidRefusalPrefix.length)
+        : null,
+    canRecover: phase === 'CANCELLED' && hasVolunteerHoldings,
+    items,
+  };
+}
+
+export function readUnbatchedOrder(
+  order: LinkedOrder,
+  legacyRecipient: { id: string | null; name: string | null } | null,
+  items: WarehouseItem[],
+  actorId: string,
+) {
+  const phase =
+    order.order_status === OrderStatus.CANCELLED
+      ? 'CANCELLED'
+      : order.order_status === OrderStatus.FULFILLED
+        ? 'DELIVERED'
+        : 'NOT_BATCHED';
+  const suggested = volunteerIdentity(order);
+  return {
+    ...commonOrderView(order, phase),
+    id: order.id,
+    batchId: null,
+    code: order.code,
+    customerName: order.full_name,
+    paymentStatus: order.payment_status,
+    volunteerId: legacyRecipient?.id ?? null,
+    volunteerName: legacyRecipient?.name ?? null,
+    suggestedVolunteerId: suggested.id,
+    suggestedVolunteerName: suggested.name,
+    leaderHandedOverAt: null,
+    volunteerHandedOverAt: null,
+    customerHandedOverAt: order.fulfilled_at?.toISOString() ?? null,
+    bombedAt: null,
+    canConfirmPayment: mayConfirmPayment(
+      order,
+      actorId,
+      legacyRecipient?.id ?? null,
+    ),
+    canDeliver: false,
+    canCancelBomb: false,
+    canRecover: false,
+    items,
+  };
+}
+
+type PickListSource = Pick<
+  WarehouseItem,
+  'variantId' | 'name' | 'sku' | 'quantity' | 'teamSupply' | 'centralRemaining'
+>;
+
+export function aggregateWarehousePickList(
+  orders: { phase: WarehousePhase; items: PickListSource[] }[],
+) {
+  const byVariant = new Map<
+    string,
+    PickListSource & { centralRequired: number }
+  >();
+  for (const order of orders) {
+    if (order.phase === 'CANCELLED') continue;
+    for (const item of order.items) {
+      const current = byVariant.get(item.variantId);
+      byVariant.set(item.variantId, {
+        variantId: item.variantId,
+        name: item.name,
+        sku: item.sku,
+        quantity: (current?.quantity ?? 0) + item.quantity,
+        teamSupply: (current?.teamSupply ?? 0) + item.teamSupply,
+        centralRequired:
+          (current?.centralRequired ?? 0) + item.quantity - item.teamSupply,
+        centralRemaining:
+          (current?.centralRemaining ?? 0) + item.centralRemaining,
+      });
+    }
+  }
+  return [...byVariant.values()].sort(
+    (a, b) =>
+      a.name.localeCompare(b.name, 'vi') ||
+      a.variantId.localeCompare(b.variantId),
+  );
+}

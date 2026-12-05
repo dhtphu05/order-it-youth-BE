@@ -9,6 +9,9 @@ describe('AdminOrdersService', () => {
   let prisma: PrismaService;
 
   const mockPrismaService = {
+    $transaction: jest.fn(async (work) => work(mockPrismaService)),
+    $queryRaw: jest.fn(),
+    warehouse_batch_orders: { findUnique: jest.fn().mockResolvedValue(null) },
     orders: {
       count: jest.fn(),
       findMany: jest.fn(),
@@ -75,6 +78,12 @@ describe('AdminOrdersService', () => {
       expect(prisma.orders.delete).toHaveBeenCalledWith({
         where: { id: orderId },
       });
+    });
+
+    it('keeps orders that have a warehouse record for reconciliation', async () => {
+      mockPrismaService.orders.findUnique.mockResolvedValue({ id: 'warehouse-order' });
+      mockPrismaService.warehouse_batch_orders.findUnique.mockResolvedValueOnce({ id: 'row' });
+      await expect(service.deleteOrder('warehouse-order')).rejects.toMatchObject({ status: 409 });
     });
 
     it('should throw NotFoundException if order does not exist', async () => {

@@ -1,9 +1,10 @@
+import { assertNoWarehouseHoldings } from '../warehouse/warehouse-membership';
 import {
   BadRequestException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, users } from '@prisma/client';
+import { Prisma, user_role, users } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -128,10 +129,13 @@ export class AdminUsersService {
       data.password_hash = await bcrypt.hash(dto.newPassword, 10);
     }
 
-    const updated = await this.prisma.users.update({
-      where: { id },
-      data,
-    });
+    const updated = dto.role === user_role.ADMIN && existing.role === user_role.STAFF
+      ? await this.prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM users WHERE id = ${id}::uuid FOR UPDATE`;
+          await assertNoWarehouseHoldings(tx, { userId: id });
+          return tx.users.update({ where: { id }, data });
+        })
+      : await this.prisma.users.update({ where: { id }, data });
 
     return this.toResponse(updated);
   }

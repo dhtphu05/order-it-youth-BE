@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   OrderStatus,
@@ -13,8 +14,10 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OrdersService } from '../../orders/orders.service';
+import { TeamWarehouseCommands } from '../warehouse/team-warehouse-commands.service';
+import { assertLegacyFulfilment, assertWarehouseAllowsDelete, teamWarehouseConflict } from '../warehouse/warehouse-legacy-policy';
 import { CheckoutOrderDto } from '../../orders/dto/checkout-order.dto';
-import { lockPendingPaymentOrder } from '../../orders/helpers/lock-payment-order.helper';
+import { lockPaymentOrder, lockPendingPaymentOrder, orderStatusAfterPayment } from '../../orders/helpers/lock-payment-order.helper';
 import {
   AdminConfirmPaymentDto,
   AdminOrderListQueryDto,
@@ -32,6 +35,7 @@ export class AdminOrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ordersService: OrdersService,
+    @Optional() private readonly teamWarehouse?: TeamWarehouseCommands,
   ) {}
 
   async list(query: AdminOrderListQueryDto) {
@@ -82,12 +86,18 @@ export class AdminOrdersService {
   async getByCode(code: string) {
     const order = await this.prisma.orders.findUnique({
       where: { code },
-      include: this.orderInclude(),
+      include: {
+        ...this.orderInclude(),
+        warehouse_batch_order: { select: { batch: { select: { workflow_version: true } } } },
+      },
     });
     if (!order) {
       throw new NotFoundException('Order not found');
     }
-    return order;
+    const { warehouse_batch_order, ...detail } = order;
+    return warehouse_batch_order
+      ? { ...detail, warehouse_workflow_version: warehouse_batch_order.batch.workflow_version }
+      : detail;
   }
 
   async confirmPayment(code: string, dto: AdminConfirmPaymentDto) {
@@ -125,7 +135,7 @@ export class AdminOrdersService {
     }
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
-      await lockPendingPaymentOrder(tx, order.id);
+      const lockedOrder = await lockPendingPaymentOrder(tx, order.id);
       const pendingPayment = await tx.payments.findFirst({
         where: { order_id: order.id, status: payment_status.PENDING },
         orderBy: { created_at: 'desc' },
@@ -161,7 +171,7 @@ export class AdminOrdersService {
         where: { id: order.id },
         data: {
           payment_status: payment_status.SUCCESS,
-          order_status: OrderStatus.PAID,
+          order_status: orderStatusAfterPayment(lockedOrder.order_status),
           paid_at: paidAt,
         },
         include: this.orderInclude(),
@@ -199,6 +209,8 @@ export class AdminOrdersService {
     );
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      await lockPaymentOrder(tx, order.id);
+      await assertLegacyFulfilment(tx, order.id);
       const updated = await tx.orders.update({
         where: { id: order.id },
         data: { order_status: OrderStatus.FULFILLING },
@@ -235,6 +247,8 @@ export class AdminOrdersService {
     const now = new Date();
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      await lockPaymentOrder(tx, order.id);
+      await assertLegacyFulfilment(tx, order.id);
       const updated = await tx.orders.update({
         where: { id: order.id },
         data: {
@@ -276,6 +290,8 @@ export class AdminOrdersService {
     );
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      await lockPaymentOrder(tx, order.id);
+      await assertLegacyFulfilment(tx, order.id);
       const updated = await tx.orders.update({
         where: { id: order.id },
         data: { order_status: OrderStatus.FULFILLING },
@@ -317,6 +333,8 @@ export class AdminOrdersService {
     }
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      await lockPaymentOrder(tx, order.id);
+      await assertLegacyFulfilment(tx, order.id);
       const updated = await tx.orders.update({
         where: { id: order.id },
         data: {
@@ -346,8 +364,13 @@ export class AdminOrdersService {
     return updatedOrder;
   }
 
-  async cancel(code: string, dto: AdminCancelOrderDto) {
+  async cancel(code: string, dto: AdminCancelOrderDto, adminId?: string) {
     const order = await this.loadOrder(code);
+    if (order.warehouse_batch_order?.batch.workflow_version === 2) {
+      if (!adminId || !this.teamWarehouse) throw teamWarehouseConflict();
+      await this.teamWarehouse.cancelAsAdmin(adminId, order.id, dto);
+      return this.getByCode(code);
+    }
     const pendingPublicSale =
       order.seller_name_snapshot != null &&
       order.payment_status === payment_status.PENDING;
@@ -377,6 +400,8 @@ export class AdminOrdersService {
     const cancelledAt = new Date();
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      await lockPaymentOrder(tx, order.id);
+      await assertLegacyFulfilment(tx, order.id);
       const updated = await tx.orders.update({
         where: { id: order.id },
         data: {
@@ -445,8 +470,9 @@ export class AdminOrdersService {
       // Bàn giao kho cũng khóa đơn, nên trạng thái được đọc sau khi giữ khóa.
       const warehouseRow = await tx.warehouse_batch_orders.findUnique({
         where: { order_id: order.id },
-        select: { status: true },
+        select: { status: true, batch: { select: { workflow_version: true } } },
       });
+      if (warehouseRow?.batch?.workflow_version === 2) throw teamWarehouseConflict();
       const warehouseHandedOver =
         warehouseRow?.status === warehouse_handover_status.HANDED_OVER;
       const restoredVariants = warehouseHandedOver
@@ -505,7 +531,7 @@ export class AdminOrdersService {
         }
       }
     }
-    for (const [id, quantity] of quantities) {
+    for (const [id, quantity] of [...quantities].sort(([left], [right]) => left.localeCompare(right))) {
       await tx.product_variants.update({
         where: { id },
         data: { stock: { increment: quantity } },
@@ -521,7 +547,10 @@ export class AdminOrdersService {
   }
 
   private async loadOrder(code: string) {
-    const order = await this.prisma.orders.findUnique({ where: { code } });
+    const order = await this.prisma.orders.findUnique({
+      where: { code },
+      include: { warehouse_batch_order: { select: { batch: { select: { workflow_version: true } } } } },
+    });
     if (!order) {
       throw new NotFoundException('Order not found');
     }
@@ -564,7 +593,11 @@ export class AdminOrdersService {
       });
     }
 
-    await this.prisma.orders.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      await lockPaymentOrder(tx, id);
+      await assertWarehouseAllowsDelete(tx, id);
+      await tx.orders.delete({ where: { id } });
+    });
 
     return { message: 'Order deleted successfully', id };
   }

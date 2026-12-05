@@ -1,0 +1,372 @@
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { TeamOrderPaymentService } from '../../team/team-order-payment.service';
+import type { PrismaService } from '../../prisma/prisma.service';
+import { TeamWarehouseCommands } from './team-warehouse-commands.service';
+import { TeamWarehouseReadService } from './team-warehouse-read.service';
+
+const warehouseDatabase = process.env.TEAM_WAREHOUSE_TEST_DATABASE_URL;
+const describeWarehouse = warehouseDatabase ? describe : describe.skip;
+
+describeWarehouse('team warehouse on migrated PostgreSQL', () => {
+  let prisma: PrismaClient;
+
+  beforeAll(() => {
+    prisma = new PrismaClient({ datasourceUrl: warehouseDatabase });
+  });
+
+  afterAll(async () => prisma?.$disconnect());
+
+  it('balances stock through an old batch transfer, handovers, partial recovery, and next batch', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const createUser = (name: string, role: 'ADMIN' | 'STAFF' = 'STAFF') =>
+      prisma.users.create({
+        data: {
+          full_name: name,
+          email: `${name}-${suffix}@example.invalid`,
+          password_hash: 'integration-fixture',
+          role,
+        },
+      });
+    const [admin, leader, volunteer, anotherLeader] = await Promise.all([
+      createUser('Admin', 'ADMIN'),
+      createUser('Leader'),
+      createUser('Seller'),
+      createUser('Other'),
+    ]);
+    const team = await prisma.teams.create({
+      data: { name: 'Testing team', code: `testing-${suffix}` },
+    });
+    await prisma.team_members.createMany({
+      data: [
+        { team_id: team.id, user_id: leader.id, role: 'MANAGER' },
+        { team_id: team.id, user_id: anotherLeader.id, role: 'MANAGER' },
+        { team_id: team.id, user_id: volunteer.id, role: 'STAFF' },
+      ],
+    });
+    const product = await prisma.products.create({
+      data: { name: 'Testing book' },
+    });
+    const variant = await prisma.product_variants.create({
+      data: {
+        product_id: product.id,
+        sku: `testing-${suffix}`,
+        stock: 100,
+        price_vnd: 10000,
+      },
+    });
+    const orders = new TeamWarehouseCommands(prisma as PrismaService);
+    const reads = new TeamWarehouseReadService(prisma as PrismaService);
+    const stock = async () => {
+      const record = await prisma.product_variants.findUniqueOrThrow({
+        where: { id: variant.id },
+      });
+      return record.stock;
+    };
+    const held = async (orderId: string) => {
+      const row = await prisma.warehouse_batch_orders.findUniqueOrThrow({
+        where: { order_id: orderId },
+        include: { lines: true, order: true },
+      });
+      return row;
+    };
+    const reserveOrder = (tag: string, quantity: number) =>
+      prisma.$transaction(async (tx) => {
+        await tx.product_variants.update({
+          where: { id: variant.id },
+          data: { stock: { decrement: quantity } },
+        });
+        return tx.orders.create({
+          data: {
+            code: `${suffix}-${tag}`,
+            quantity,
+            team_id: team.id,
+            seller_user_id: volunteer.id,
+            order_title: 'Testing book',
+            full_name: 'Test customer',
+            phone: '0000000000',
+            grand_total_vnd: 10000 * quantity,
+            items: {
+              create: {
+                quantity,
+                variant_id: variant.id,
+                title_snapshot: 'Testing book',
+              },
+            },
+          },
+        });
+      });
+    const original = await reserveOrder('bom', 5);
+    const legacy = await prisma.warehouse_batches.create({
+      data: {
+        name: 'Legacy batch',
+        created_by_user_id: admin.id,
+        orders: {
+          create: {
+            order_id: original.id,
+            code: original.code,
+            customer_name: original.full_name,
+            payment_status: 'PENDING',
+            items: [],
+            status: 'NEEDS_STOCK',
+          },
+        },
+      },
+      include: { orders: true },
+    });
+    const batch = await orders.create(admin.id, {
+      name: 'New batch',
+      teamId: team.id,
+      leaderId: leader.id,
+      orderIds: [original.id],
+    });
+    expect(
+      await prisma.warehouse_batch_orders.findUnique({
+        where: { id: legacy.orders[0].id },
+      }),
+    ).toMatchObject({ order_id: null, legacy_moved_to_batch_id: batch.id });
+    const oldDispatch = {
+      orderIds: [original.id],
+      action: 'DISPATCH' as const,
+    };
+    await expect(
+      orders.adminDispatch(admin.id, batch.id, oldDispatch),
+    ).rejects.toThrow('chờ bổ sung');
+    await orders.adminDispatch(admin.id, batch.id, {
+      ...oldDispatch,
+      action: 'READY',
+    });
+    await orders.adminDispatch(admin.id, batch.id, oldDispatch);
+    await orders.adminDispatch(admin.id, batch.id, oldDispatch);
+    await expect(
+      orders.handover(anotherLeader.id, team.id, batch.id, {
+        orderIds: [original.id],
+        volunteerId: volunteer.id,
+      }),
+    ).rejects.toThrow('trưởng nhóm khác');
+    await orders.handover(leader.id, team.id, batch.id, {
+      orderIds: [original.id],
+      volunteerId: volunteer.id,
+    });
+    expect((await held(original.id)).lines[0]).toMatchObject({
+      leader_qty: 0,
+      volunteer_qty: 5,
+    });
+    await orders.cancelBomb(leader.id, team.id, original.id, {
+      reason: 'Khách từ chối nhận',
+    });
+    expect(await stock()).toBe(95);
+    expect((await held(original.id)).order?.order_status).toBe('CANCELLED');
+
+    const firstRecovery = {
+      items: [{ variantId: variant.id, good: 2, damaged: 1 }],
+      requestId: randomUUID(),
+    };
+    await orders.recover(leader.id, team.id, original.id, firstRecovery);
+    await orders.recover(leader.id, team.id, original.id, firstRecovery);
+    await expect(
+      orders.recover(leader.id, team.id, original.id, {
+        ...firstRecovery,
+        items: [{ variantId: variant.id, good: 1, damaged: 0 }],
+      }),
+    ).rejects.toThrow('số lượng khác');
+    expect((await held(original.id)).lines[0]).toMatchObject({
+      volunteer_qty: 2,
+      recovered_good_qty: 2,
+      recovered_damaged_qty: 1,
+    });
+    const recoveryStock = await reads.stock({
+      teamId: team.id,
+      leaderId: leader.id,
+    });
+    expect(recoveryStock.data[0]).toMatchObject({
+      available: 2,
+      atVolunteer: 2,
+      pendingRecovery: 2,
+      damaged: 1,
+    });
+    const recoveryOrders = await reads.orders(
+      {
+        teamId: team.id,
+        page: 1,
+        limit: 20,
+        pendingRecovery: true,
+      },
+      leader.id,
+    );
+    expect(recoveryOrders.data[0]).toMatchObject({
+      id: original.id,
+      canRecover: true,
+      items: [{ recoverableQty: 2 }],
+    });
+
+    const next = await reserveOrder('fulfilled', 4);
+    const nextInput = {
+      name: 'Reuse stock',
+      teamId: team.id,
+      leaderId: leader.id,
+      orderIds: [next.id],
+    };
+    const [reuse, replay] = await Promise.all([
+      orders.create(admin.id, nextInput),
+      orders.create(admin.id, nextInput),
+    ]);
+    expect(replay.id).toBe(reuse.id);
+    expect((await held(next.id)).lines[0]).toMatchObject({
+      central_qty: 2,
+      leader_qty: 2,
+      team_allocated_qty: 2,
+    });
+    expect(await stock()).toBe(93);
+    await orders.adminDispatch(admin.id, reuse.id, {
+      orderIds: [next.id],
+      action: 'DISPATCH',
+    });
+    await orders.handover(leader.id, team.id, reuse.id, {
+      orderIds: [next.id],
+      volunteerId: volunteer.id,
+    });
+    await expect(orders.delivered(leader.id, team.id, next.id)).rejects.toThrow(
+      'bàn giao cho mình',
+    );
+    await orders.delivered(volunteer.id, team.id, next.id);
+    expect((await held(next.id)).order).toMatchObject({
+      order_status: 'FULFILLED',
+      payment_status: 'PENDING',
+    });
+    expect((await held(next.id)).lines[0]).toMatchObject({
+      volunteer_qty: 0,
+      customer_qty: 4,
+    });
+    const pendingPayments = await reads.mine(
+      {
+        teamId: team.id,
+        page: 1,
+        limit: 20,
+        focus: 'PAYMENT',
+      },
+      volunteer.id,
+    );
+    expect(pendingPayments.data[0]).toMatchObject({
+      id: next.id,
+      canConfirmPayment: true,
+      canDeliver: false,
+    });
+
+    await orders.recover(leader.id, team.id, original.id, {
+      items: [{ variantId: variant.id, good: 1, damaged: 0 }],
+      requestId: randomUUID(),
+    });
+    await orders.settle(admin.id, team.id, leader.id, {
+      action: 'WRITE_OFF_DAMAGED',
+      items: [{ variantId: variant.id, quantity: 1 }],
+      requestId: randomUUID(),
+    });
+    expect(await stock()).toBe(93);
+    const centralReceipt = {
+      action: 'RETURN_CENTRAL' as const,
+      items: [{ variantId: variant.id, quantity: 1 }],
+      requestId: randomUUID(),
+    };
+    await orders.settle(admin.id, team.id, leader.id, centralReceipt);
+    await orders.settle(admin.id, team.id, leader.id, centralReceipt);
+    expect(await stock()).toBe(94);
+    expect((await held(original.id)).lines[0]).toMatchObject({
+      volunteer_qty: 1,
+    });
+
+    await orders.recover(leader.id, team.id, original.id, {
+      items: [{ variantId: variant.id, good: 1, damaged: 0 }],
+      requestId: randomUUID(),
+    });
+    const [first, second] = await Promise.all([
+      reserveOrder('competition-a', 1),
+      reserveOrder('competition-b', 1),
+    ]);
+    const [firstBatch, secondBatch] = await Promise.all(
+      [first, second].map((order) =>
+        orders.create(admin.id, {
+          name: order.code,
+          teamId: team.id,
+          leaderId: leader.id,
+          orderIds: [order.id],
+        }),
+      ),
+    );
+    expect(firstBatch.id).not.toBe(secondBatch.id);
+    const [firstRow, secondRow] = await Promise.all([
+      held(first.id),
+      held(second.id),
+    ]);
+    expect(
+      firstRow.lines[0].team_allocated_qty +
+        secondRow.lines[0].team_allocated_qty,
+    ).toBe(1);
+    expect(firstRow.lines[0].central_qty + secondRow.lines[0].central_qty).toBe(
+      1,
+    );
+    expect(await stock()).toBe(93);
+
+    const teamStockOrder =
+      firstRow.lines[0].team_allocated_qty === 1 ? first : second;
+    const centralStockOrder = teamStockOrder.id === first.id ? second : first;
+    expect((await held(teamStockOrder.id)).status).toBe('HANDED_OVER');
+    await orders.cancelBomb(leader.id, team.id, teamStockOrder.id, {
+      reason: 'Không nhận hàng',
+    });
+    expect(await stock()).toBe(93);
+    await orders.cancelAsAdmin(admin.id, centralStockOrder.id, {
+      reason: 'Không nhận hàng',
+    });
+    expect(await stock()).toBe(94);
+    const counts = await prisma.warehouse_team_stock.findUniqueOrThrow({
+      where: {
+        team_id_leader_id_variant_id: {
+          team_id: team.id,
+          leader_id: leader.id,
+          variant_id: variant.id,
+        },
+      },
+    });
+    expect(counts).toMatchObject({ good_qty: 1, damaged_qty: 0 });
+
+    const paid = await reserveOrder('paid-refusal', 1);
+    const payments = new TeamOrderPaymentService(prisma as PrismaService);
+    await payments.confirm(volunteer.id, paid.code, { method: 'CASH' });
+    const paidBatch = await orders.create(admin.id, {
+      name: 'Paid exception',
+      teamId: team.id,
+      leaderId: leader.id,
+      orderIds: [paid.id],
+    });
+    await orders.handover(leader.id, team.id, paidBatch.id, {
+      orderIds: [paid.id],
+      volunteerId: volunteer.id,
+    });
+    await expect(
+      orders.cancelBomb(leader.id, team.id, paid.id, { reason: 'Không nhận' }),
+    ).rejects.toThrow('chưa thanh toán');
+    await orders.reportPaidRefusal(leader.id, team.id, paid.id, 'Không nhận');
+    await orders.reportPaidRefusal(leader.id, team.id, paid.id, 'Không nhận');
+    expect((await held(paid.id)).order).toMatchObject({
+      order_status: 'DELIVERY_FAILED',
+      payment_status: 'SUCCESS',
+      delivery_attempts: 1,
+    });
+    expect((await held(paid.id)).lines[0].volunteer_qty).toBe(1);
+    const paidDetail = await reads.batch(paidBatch.id, {
+      teamId: team.id,
+      leaderId: leader.id,
+    });
+    expect(paidDetail.orders[0].refusalReason).toBe('Không nhận');
+    await payments.confirm(volunteer.id, next.code, {
+      method: 'MANUAL_TRANSFER',
+      transactionId: `test-${suffix}`,
+    });
+    expect((await held(next.id)).order).toMatchObject({
+      order_status: 'FULFILLED',
+      payment_status: 'SUCCESS',
+    });
+    expect(await stock()).toBe(94);
+  }, 20000);
+});

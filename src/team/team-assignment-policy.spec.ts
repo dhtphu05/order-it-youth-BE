@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { TeamShipmentsService } from './team-shipments.service';
 import { TeamOrdersController } from './team-orders.controller';
+import { TeamOrderPaymentService } from './team-order-payment.service';
 import { TeamOrdersService } from './team-orders.service';
 
 const staff = { id: 'staff-1', role: 'STAFF', full_name: 'Nhân viên Một', phone: '0901' };
@@ -11,6 +12,7 @@ function fixture() {
   const order = { id: 'order-1', code: 'IT-1', team_id: 'team-1', created_by_user_id: staff.id, fulfillment_type: 'PICKUP_SCHOOL', payment_status: 'PENDING', order_status: 'FULFILLING', seller_name_snapshot: 'Người bán', shipment };
   const target = { user_id: 'staff-3', team_id: 'team-1', role: 'STAFF', user: { id: 'staff-3', role: 'STAFF', full_name: 'Người nhận việc', phone: '0903' }, team: { is_active: true } };
   const database = {
+    warehouse_batch_orders: { findUnique: jest.fn().mockResolvedValue(null) },
     $queryRaw: jest.fn().mockResolvedValue([{ id: 'membership-3' }]),
     orders: { findUnique: jest.fn().mockResolvedValue(order), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     shipments: { create: jest.fn(), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -35,6 +37,14 @@ describe('assignment uses trusted ownership and preserves progress', () => {
       where: expect.objectContaining({ id: 'order-1', order_status: { notIn: ['FULFILLED', 'CANCELLED'] } }),
     }));
     expect(database.shipments.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects legacy assignment for an order controlled by the team warehouse', async () => {
+    const { service, database } = fixture();
+    database.warehouse_batch_orders.findUnique.mockResolvedValueOnce({ batch: { workflow_version: 2 } });
+    await expect(service.assignOrderToUserAsManager(staff, context, 'IT-1', { assigneeUserId: 'staff-3' }))
+      .rejects.toMatchObject({ response: { error_code: 'WAREHOUSE_FLOW_REQUIRED' } });
+    expect(database.shipments.updateMany).not.toHaveBeenCalled();
   });
 
   it('denies another staff member in the same team and staff outside the team', async () => {
@@ -146,7 +156,7 @@ describe('assignment uses trusted ownership and preserves progress', () => {
 describe('team order read permissions', () => {
   it('includes MANAGER and STAFF memberships for list/detail while delete remains STAFF-only', async () => {
     const service = { listOrdersForTeams: jest.fn(), getOrderForTeams: jest.fn(), deleteOrder: jest.fn() };
-    const controller = new TeamOrdersController(service as unknown as TeamOrdersService);
+    const controller = new TeamOrdersController(service as unknown as TeamOrdersService, {} as TeamOrderPaymentService);
     const request = { teamContext: { teamIds: ['staff-team', 'managed-team'], rolesByTeam: { 'staff-team': 'STAFF', 'managed-team': 'MANAGER' } } };
     await controller.listOrders(request, {});
     await controller.getOrder(request, 'IT-1');

@@ -123,6 +123,12 @@ export class AdminAddTeamMemberDto {
   role: string;
 }
 
+export class AdminUpdateTeamMemberDto {
+  @IsIn(['STAFF', 'MANAGER'])
+  @ApiProperty({ enum: ['STAFF', 'MANAGER'] })
+  role: 'STAFF' | 'MANAGER';
+}
+
 export class AdminTeamMemberDto {
   @ApiProperty({ description: 'Team member ID.', format: 'uuid' })
   id: string;

@@ -1,0 +1,133 @@
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { PrismaService } from '../../prisma/prisma.service';
+import { TeamWarehouseCommands } from './team-warehouse-commands.service';
+import {
+  AdminTeamWarehouseController,
+  TeamWarehouseController,
+} from './team-warehouse-controller';
+import { TeamWarehouseReadService } from './team-warehouse-read.service';
+
+const subject = '771188b2-223b-47f0-b6cd-e416b97aa82d';
+const teamId = '35563659-711b-42d0-9997-abdd35c005f0';
+const batchId = 'd25a3232-808c-4f5c-8843-451132b06c58';
+const orderId = '5d8f1b81-3ce1-453c-b1c5-bf831933ec93';
+const testSecret = 'team-warehouse-synthetic-test-secret';
+
+const prisma = {
+  users: { findUnique: jest.fn() },
+  team_members: { findFirst: jest.fn() },
+  warehouse_batches: { findFirst: jest.fn() },
+};
+const commands = { adminDispatch: jest.fn() };
+
+describe('team warehouse HTTP boundaries', () => {
+  let app: INestApplication;
+  let originalSecret: string | undefined;
+  const authorization = `Bearer ${new JwtService({ secret: testSecret }).sign({ sub: subject, role: 'ADMIN' })}`;
+
+  beforeAll(async () => {
+    originalSecret = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = testSecret;
+    const module = await Test.createTestingModule({
+      controllers: [AdminTeamWarehouseController, TeamWarehouseController],
+      providers: [
+        TeamWarehouseReadService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: TeamWarehouseCommands, useValue: commands },
+      ],
+    }).compile();
+    app = module.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, transform: true }),
+    );
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    if (originalSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = originalSecret;
+  });
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    prisma.users.findUnique.mockResolvedValue({ id: subject, role: 'STAFF' });
+  });
+
+  it('blocks anonymous requests and stale admin claims before dispatch', async () => {
+    const route = `/api/admin/warehouse/team-flow/batches/${batchId}/dispatch`;
+    const body = { action: 'DISPATCH', orderIds: [orderId] };
+    await request(app.getHttpServer()).post(route).send(body).expect(401);
+    await request(app.getHttpServer())
+      .post(route)
+      .set('Authorization', authorization)
+      .send(body)
+      .expect(403);
+    expect(commands.adminDispatch).not.toHaveBeenCalled();
+  });
+
+  it('validates bulk IDs before forwarding a dispatch to the command service', async () => {
+    prisma.users.findUnique.mockResolvedValue({ id: subject, role: 'ADMIN' });
+    commands.adminDispatch.mockResolvedValue({ ok: true });
+    const route = `/api/admin/warehouse/team-flow/batches/${batchId}/dispatch`;
+    await request(app.getHttpServer())
+      .post(route)
+      .set('Authorization', authorization)
+      .send({ action: 'DISPATCH', orderIds: [orderId, orderId] })
+      .expect(400);
+    expect(commands.adminDispatch).not.toHaveBeenCalled();
+    await request(app.getHttpServer())
+      .post(route)
+      .set('Authorization', authorization)
+      .send({ action: 'DISPATCH', orderIds: [orderId] })
+      .expect(200, { ok: true });
+    expect(commands.adminDispatch).toHaveBeenCalledWith(subject, batchId, {
+      action: 'DISPATCH',
+      orderIds: [orderId],
+    });
+  });
+
+  it('requires the active team manager before looking up a batch', async () => {
+    prisma.team_members.findFirst.mockResolvedValue(null);
+    const route = `/api/team/warehouse/batches/${batchId}?teamId=${teamId}`;
+    await request(app.getHttpServer())
+      .get(route)
+      .set('Authorization', authorization)
+      .expect(403);
+    expect(prisma.team_members.findFirst).toHaveBeenCalledWith({
+      where: {
+        team_id: teamId,
+        team: { is_active: true },
+        user: { role: 'STAFF' },
+        user_id: subject,
+        role: 'MANAGER',
+      },
+      select: { id: true },
+    });
+    expect(prisma.warehouse_batches.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('limits a manager batch read to their own team and custody', async () => {
+    prisma.team_members.findFirst.mockResolvedValue({ id: 'membership' });
+    prisma.warehouse_batches.findFirst.mockResolvedValue(null);
+    const route = `/api/team/warehouse/batches/${batchId}?teamId=${teamId}&leaderId=${batchId}`;
+    await request(app.getHttpServer())
+      .get(route)
+      .set('Authorization', authorization)
+      .expect(404);
+    expect(prisma.warehouse_batches.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: batchId,
+          workflow_version: 2,
+          team_id: teamId,
+          leader_id: subject,
+        },
+      }),
+    );
+  });
+});

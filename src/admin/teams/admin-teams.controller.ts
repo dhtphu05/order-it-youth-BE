@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -26,6 +27,7 @@ import {
   AdminTeamListQueryDto,
   AdminTeamResponseDto,
   AdminUpdateTeamDto,
+  AdminUpdateTeamMemberDto,
 } from './dto/admin-team.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -209,6 +211,16 @@ export class AdminTeamsController {
   })
   addMember(@Param('id') id: string, @Body() dto: AdminAddTeamMemberDto) {
     return this.service.addMember(id, dto);
+  }
+
+  @Patch(':id/members/:memberId')
+  @ApiOperation({ summary: 'Change a member’s team role' })
+  updateMemberRole(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('memberId', ParseUUIDPipe) memberId: string,
+    @Body() dto: AdminUpdateTeamMemberDto,
+  ) {
+    return this.service.updateMemberRole(id, memberId, dto);
   }
 
   @Delete(':id/members/:memberId')

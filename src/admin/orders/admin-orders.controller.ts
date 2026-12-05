@@ -17,6 +17,8 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { CurrentUser } from '../../auth/current-user.decorator';
+import type { AuthenticatedUser } from '../../auth/authenticated-user';
 import { AdminOrdersService } from './admin-orders.service';
 import {
   AdminConfirmPaymentDto,
@@ -305,8 +307,12 @@ export class AdminOrdersController {
     description: 'INVALID_STATUS_TRANSITION',
     type: ErrorResponseDto,
   })
-  cancel(@Param('code') code: string, @Body() dto: AdminCancelOrderDto) {
-    return this.service.cancel(code, dto);
+  cancel(
+    @Param('code') code: string,
+    @Body() dto: AdminCancelOrderDto,
+    @CurrentUser() admin: AuthenticatedUser,
+  ) {
+    return this.service.cancel(code, dto, admin.id);
   }
 
   @Delete(':id')

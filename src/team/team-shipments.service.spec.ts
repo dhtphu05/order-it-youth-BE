@@ -8,6 +8,7 @@ describe('TeamShipmentsService', () => {
   let prisma: PrismaService;
 
   const mockPrismaService = {
+    warehouse_batch_orders: { findUnique: jest.fn().mockResolvedValue(null) },
     orders: {
       findUnique: jest.fn(),
       count: jest.fn(),
@@ -91,7 +92,7 @@ describe('TeamShipmentsService', () => {
     mockPrismaService.shipments.findMany.mockResolvedValue([]);
     await service.listMyShipments('shipper-1', { q: '090', page: 2, limit: 20 }, { teamIds: ['team-1'], rolesByTeam: { 'team-1': 'STAFF' } });
     expect(prisma.shipments.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ assigned_user_id: 'shipper-1', order: { team_id: { in: ['team-1'] }, OR: expect.arrayContaining([{ phone: { contains: '090', mode: 'insensitive' } }]) } }),
+      where: expect.objectContaining({ assigned_user_id: 'shipper-1', order: expect.objectContaining({ team_id: { in: ['team-1'] }, OR: expect.arrayContaining([{ phone: { contains: '090', mode: 'insensitive' } }]) }) }),
       skip: 20,
       include: { order: { include: { items: true, team: true } } },
     }));
@@ -199,6 +200,9 @@ describe('responsibility queue scope', () => {
 
   it('staff assignments remain constrained to current memberships even without a query', async () => {
     await service.listMyShipments('staff-1', {}, { teamIds: ['team-1'], rolesByTeam: { 'team-1': 'STAFF' } });
-    expect(shipments.findMany.mock.calls[0][0].where).toEqual({ assigned_user_id: 'staff-1', order: { team_id: { in: ['team-1'] } } });
+    expect(shipments.findMany.mock.calls[0][0].where).toMatchObject({
+      assigned_user_id: 'staff-1',
+      order: { team_id: { in: ['team-1'] }, NOT: { warehouse_batch_order: { is: { batch: { workflow_version: 2 } } } } },
+    });
   });
 });
