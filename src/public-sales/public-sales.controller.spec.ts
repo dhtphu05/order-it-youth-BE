@@ -75,16 +75,18 @@ describe('Public sales and admin credential HTTP boundaries', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    prisma.users.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => {
-      if (where.id !== adminId && where.id !== staffId) return null;
-      return {
-        id: where.id,
-        full_name: 'Tài khoản hiện tại',
-        email: `${where.id}@example.test`,
-        phone: null,
-        role: where.id === adminId ? 'ADMIN' : 'STAFF',
-      };
-    });
+    prisma.users.findUnique.mockImplementation(
+      async ({ where }: { where: { id: string } }) => {
+        if (where.id !== adminId && where.id !== staffId) return null;
+        return {
+          id: where.id,
+          full_name: 'Tài khoản hiện tại',
+          email: `${where.id}@example.test`,
+          phone: null,
+          role: where.id === adminId ? 'ADMIN' : 'STAFF',
+        };
+      },
+    );
     credentials.list.mockResolvedValue({ data: [], total: 0 });
     credentials.rotate.mockResolvedValue({
       member_id: memberId,
@@ -172,7 +174,7 @@ describe('Public sales and admin credential HTTP boundaries', () => {
     expect(credentials.rotate).not.toHaveBeenCalled();
   });
 
-  it('accepts a public checkout without JWT and strips client identity/payment overrides', async () => {
+  it('accepts a public cash checkout without JWT and strips client identity overrides', async () => {
     const body = {
       ...payload(),
       seller_user_id: adminId,
@@ -185,12 +187,26 @@ describe('Public sales and admin credential HTTP boundaries', () => {
       .send(body)
       .expect(201);
 
-    expect(sales.checkout).toHaveBeenCalledWith(payload());
+    expect(sales.checkout).toHaveBeenCalledWith({
+      ...payload(),
+      payment_method: 'CASH',
+    });
     expect(response.body.seller).toEqual({
       name: 'TNV Một',
       team_name: 'Đội Một',
     });
     expect(JSON.stringify(response.body)).not.toContain('K7M9X');
+  });
+
+  it('accepts explicit VietQR without requiring a phone or delivery address', async () => {
+    await request(app.getHttpServer())
+      .post('/api/public/sales/checkout')
+      .send({ ...payload(), payment_method: 'VIETQR' })
+      .expect(201);
+    expect(sales.checkout).toHaveBeenCalledWith({
+      ...payload(),
+      payment_method: 'VIETQR',
+    });
   });
 
   it('accepts and normalizes an optional customer phone', async () => {
@@ -215,9 +231,23 @@ describe('Public sales and admin credential HTTP boundaries', () => {
   });
 
   it.each([
+    [
+      'unsupported payment method',
+      () => ({ ...payload(), payment_method: 'MANUAL_TRANSFER' }),
+    ],
+    [
+      'unknown payment method',
+      () => ({ ...payload(), payment_method: 'OTHER' }),
+    ],
     ['blank customer name', () => ({ ...payload(), customer_name: '   ' })],
-    ['invalid customer phone', () => ({ ...payload(), customer_phone: '090ABC' })],
-    ['numeric customer phone', () => ({ ...payload(), customer_phone: 901234567 })],
+    [
+      'invalid customer phone',
+      () => ({ ...payload(), customer_phone: '090ABC' }),
+    ],
+    [
+      'numeric customer phone',
+      () => ({ ...payload(), customer_phone: 901234567 }),
+    ],
     ['missing seller code', () => ({ ...payload(), seller_code: undefined })],
     ['missing idempotency key', () => ({ ...payload(), idem_key: undefined })],
     ['empty cart', () => ({ ...payload(), items: [] })],
@@ -262,6 +292,7 @@ describe('Public sales and admin credential HTTP boundaries', () => {
   ])('rejects %s before checkout', async (_, makeBody) => {
     await request(app.getHttpServer())
       .post('/api/public/sales/checkout')
+      .set('X-Forwarded-For', '203.0.113.42')
       .send(makeBody())
       .expect(400);
     expect(sales.checkout).not.toHaveBeenCalled();

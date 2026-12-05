@@ -55,6 +55,38 @@ describe('legacy warehouse history', () => {
     });
   });
 
+  it('reads cash markers from live orders in legacy warehouse history', async () => {
+    const findUnique = jest.fn().mockResolvedValue({
+      id: 'legacy',
+      name: 'Kho cũ',
+      created_at: new Date(),
+      orders: [
+        {
+          id: 'row',
+          code: 'ABC234',
+          items: [],
+          status: 'HANDED_OVER',
+          order: {
+            order_status: 'FULFILLED',
+            payment_status: 'SUCCESS',
+            payment_method: 'CASH',
+          },
+        },
+      ],
+    });
+    const service = new WarehouseService({
+      warehouse_batches: { findUnique },
+    } as unknown as PrismaService);
+    const result = await service.batch('legacy');
+    expect(result.orders[0]).toMatchObject({
+      paymentMethod: 'CASH',
+      payment_status: 'SUCCESS',
+    });
+    expect(
+      findUnique.mock.calls[0][0].include.orders.include.order.select,
+    ).toMatchObject({ payment_method: true });
+  });
+
   it('routes legacy writers to the team warehouse flow', () => {
     const controller = new WarehouseController({} as WarehouseService);
     expect(() => controller.create()).toThrow(ConflictException);

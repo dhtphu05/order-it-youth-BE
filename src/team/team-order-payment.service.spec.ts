@@ -18,6 +18,7 @@ describe('team order payment confirmation', () => {
       code: 'QRA123',
       seller_user_id: 'tnv',
       payment_status: payment_status.PENDING,
+      payment_method: payment_method.VIETQR,
       order_status: OrderStatus.FULFILLED,
       grand_total_vnd: 41000,
       stock_restored_at: null,
@@ -61,6 +62,28 @@ describe('team order payment confirmation', () => {
         payment_status: payment_status.SUCCESS,
       }),
     });
+  });
+
+  it('preserves the cash order marker when its seller confirms a bank transfer', async () => {
+    order.payment_method = payment_method.CASH;
+    await expect(service.confirm('tnv', 'QRA123', input)).resolves.toEqual({
+      ok: true,
+    });
+    expect(db.payments.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        method: payment_method.MANUAL_TRANSFER,
+        amount_vnd: 41000,
+      }),
+    });
+    expect(db.orders.update).toHaveBeenCalledWith({
+      where: { id: 'order' },
+      data: expect.objectContaining({
+        payment_method: payment_method.CASH,
+        payment_status: payment_status.SUCCESS,
+        order_status: OrderStatus.FULFILLED,
+      }),
+    });
+    expect(db.payments.create).toHaveBeenCalledTimes(1);
   });
 
   it('does not allow another member of the same team to confirm the seller’s order', async () => {

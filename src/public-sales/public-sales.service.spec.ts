@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { payment_method } from '@prisma/client';
 import { ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OrdersService } from '../orders/orders.service';
@@ -51,14 +53,13 @@ describe('PublicSalesService', () => {
     );
   });
 
-  it('creates a fixed VietQR/pickup order with seller and team resolved by the server', async () => {
+  it('defaults to VietQR delivery with seller and team resolved by the server', async () => {
     const input = {
       ...payload(),
       customer_name: '  Nguyễn   Văn A  ',
       team_id: 'attacker-team',
       seller_user_id: 'attacker-user',
-      payment_method: 'CASH',
-      fulfillment_type: 'DELIVERY',
+      fulfillment_type: 'PICKUP_SCHOOL',
       idem_scope: 'attacker-scope',
       mark_paid: true,
     };
@@ -72,7 +73,7 @@ describe('PublicSalesService', () => {
         idem_scope: 'public-sale',
         idem_key: input.idem_key,
         payment_method: 'VIETQR',
-        fulfillment_type: 'PICKUP_SCHOOL',
+        fulfillment_type: 'DELIVERY',
       },
       { ...seller, requestHash: expect.stringMatching(/^[a-f0-9]{64}$/) },
     );
@@ -87,6 +88,45 @@ describe('PublicSalesService', () => {
     expect(JSON.stringify(result)).not.toContain('test-keyed-digest');
   });
 
+  it('accepts cash and binds retries to the payment choice while preserving old VietQR fingerprints', async () => {
+    const input = payload();
+    const legacyHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          member_id: seller.memberId,
+          seller_user_id: seller.sellerUserId,
+          team_id: seller.teamId,
+          customer_name: input.customer_name,
+          items: input.items.map((item) => ({
+            variant_id: item.variant_id ?? null,
+            combo_id: item.combo_id ?? null,
+            quantity: item.quantity,
+            price_version: item.price_version,
+            client_price_vnd: item.client_price_vnd ?? null,
+          })),
+        }),
+      )
+      .digest('hex');
+
+    await service.checkout(input);
+    await service.checkout({ ...input, payment_method: payment_method.VIETQR });
+    await service.checkout({ ...input, payment_method: payment_method.CASH });
+    await service.checkout({ ...input, payment_method: payment_method.CASH });
+
+    const hashes = orders.checkout.mock.calls.map(
+      ([, context]) => context.requestHash,
+    );
+    expect(hashes[0]).toBe(legacyHash);
+    expect(hashes[1]).toBe(legacyHash);
+    expect(hashes[2]).not.toBe(legacyHash);
+    expect(hashes[3]).toBe(hashes[2]);
+    expect(orders.checkout.mock.calls[2][0]).toMatchObject({
+      payment_method: 'CASH',
+      fulfillment_type: 'DELIVERY',
+    });
+    expect(orders.getPaymentIntent).toHaveBeenCalledTimes(4);
+  });
+
   it('passes the customer phone to order persistence and includes it in the retry fingerprint', async () => {
     const input = { ...payload(), customer_phone: '0901234567' };
     await service.checkout(input);
@@ -94,7 +134,9 @@ describe('PublicSalesService', () => {
     await service.checkout({ ...input, customer_phone: '0901234568' });
 
     expect(orders.checkout.mock.calls[0][0].phone).toBe('0901234567');
-    const hashes = orders.checkout.mock.calls.map(([, context]) => context.requestHash);
+    const hashes = orders.checkout.mock.calls.map(
+      ([, context]) => context.requestHash,
+    );
     expect(hashes[0]).toBe(hashes[1]);
     expect(hashes[0]).not.toBe(hashes[2]);
   });

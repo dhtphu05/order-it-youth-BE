@@ -66,6 +66,86 @@ describe('public-sale payment details', () => {
     render.mockRestore();
   });
 
+  it.each(['PENDING', 'SUCCESS'])(
+    'keeps cash QR readable after delivery with %s payment without writes',
+    async (status) => {
+      const render = jest
+        .spyOn(qrHelpers, 'generateVietQrPng')
+        .mockResolvedValue(Buffer.from('cash PNG'));
+      const prisma = {
+        orders: {
+          findUnique: jest.fn().mockResolvedValue({
+            code: 'ABC234',
+            payment_method: 'CASH',
+            payment_status: status,
+            order_status: 'FULFILLED',
+            fulfillment_type: 'DELIVERY',
+            grand_total_vnd: 45000,
+            payment_reference: 'stored-cash-memo',
+          }),
+          create: jest.fn(),
+          update: jest.fn(),
+        },
+        payments: { create: jest.fn() },
+        product_variants: { updateMany: jest.fn() },
+        $transaction: jest.fn(),
+      };
+      const service = new OrdersService(
+        prisma as any,
+        new ConfigService({
+          PAYMENT_BANK_CODE: '970422',
+          PAYMENT_ACCOUNT_NO: '123456789',
+          PAYMENT_ACCOUNT_NAME: 'QUY XTN',
+        }),
+      );
+      expect(await service.getPaymentIntent('ABC234')).toMatchObject({
+        payment_method: 'CASH',
+        payment_status: status,
+        order_status: 'FULFILLED',
+        amount_vnd: 45000,
+        transfer_content: 'stored-cash-memo',
+        qr_image_url: '/api/orders/ABC234/payment-qr.png',
+        qr_download_url: '/api/orders/ABC234/payment-qr.png',
+      });
+      await expect(service.getPaymentQr('ABC234')).resolves.toEqual(
+        Buffer.from('cash PNG'),
+      );
+      expect(render).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount: 45000,
+          transferContent: 'stored-cash-memo',
+        }),
+      );
+      expect(prisma.orders.create).not.toHaveBeenCalled();
+      expect(prisma.orders.update).not.toHaveBeenCalled();
+      expect(prisma.payments.create).not.toHaveBeenCalled();
+      expect(prisma.product_variants.updateMany).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      render.mockRestore();
+    },
+  );
+
+  it('does not offer a QR for a refunded cash order', async () => {
+    const prisma = {
+      orders: {
+        findUnique: jest.fn().mockResolvedValue({
+          code: 'ABC234',
+          payment_method: 'CASH',
+          payment_status: 'REFUNDED',
+          order_status: 'FULFILLED',
+        }),
+      },
+    };
+    const service = new OrdersService(prisma as any, new ConfigService());
+    await expect(service.getPaymentIntent('ABC234')).rejects.toMatchObject({
+      status: 400,
+      response: expect.objectContaining({ error_code: 'ORDER_NOT_PAYABLE' }),
+    });
+    await expect(service.getPaymentQr('ABC234')).rejects.toMatchObject({
+      status: 400,
+    });
+  });
+
   it('does not offer a QR for a cancelled order', async () => {
     const prisma = {
       orders: {
@@ -212,7 +292,8 @@ describe('public-sale trusted checkout', () => {
           team_assignment_source: 'MANUAL',
           payment_reference: `VanAn gayquyxtn27 ${result.code}`,
           payment_method: 'VIETQR',
-          fulfillment_type: 'PICKUP_SCHOOL',
+          fulfillment_type: 'DELIVERY',
+          address: null,
         }),
       }),
     );

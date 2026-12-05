@@ -10,6 +10,9 @@ import {
 } from './team-warehouse-dto';
 import {
   aggregateWarehousePickList,
+  linkedOrder,
+  readWarehouseOrder,
+  readUnbatchedOrder,
   warehouseOrderPhase,
   warehouseVolunteerIdentity,
 } from './team-warehouse-read-model';
@@ -34,6 +37,52 @@ const line = {
 };
 
 describe('team warehouse read model', () => {
+  it('exposes the stored payment method for batched and unbatched cash orders', () => {
+    const order = {
+      id: 'order',
+      code: 'ABC234',
+      full_name: 'Khách hàng',
+      order_status: 'FULFILLED',
+      payment_status: 'SUCCESS',
+      payment_method: 'CASH',
+      grand_total_vnd: 45000,
+      updated_at: new Date(),
+      fulfilled_at: new Date(),
+      payments: [],
+    };
+    expect(linkedOrder).toMatchObject({ payment_method: true });
+    expect(
+      readWarehouseOrder({
+        ...baseState,
+        id: 'row',
+        order_id: order.id,
+        batch_id: 'batch',
+        code: order.code,
+        order,
+        lines: [],
+      } as any),
+    ).toMatchObject({
+      paymentMethod: 'CASH',
+      paymentStatus: 'SUCCESS',
+      phase: 'DELIVERED',
+    });
+    expect(readUnbatchedOrder(order as any, null, [], 'seller')).toMatchObject({
+      paymentMethod: 'CASH',
+      paymentStatus: 'SUCCESS',
+      phase: 'DELIVERED',
+    });
+    expect(
+      readWarehouseOrder({
+        ...baseState,
+        id: 'old-row',
+        order_id: null,
+        batch_id: 'batch',
+        order: null,
+        lines: [],
+      } as any),
+    ).toMatchObject({ paymentMethod: null });
+  });
+
   it('classifies handover phases separately from payment', () => {
     expect(warehouseOrderPhase(baseState)).toBe('AT_CENTRAL');
     expect(
