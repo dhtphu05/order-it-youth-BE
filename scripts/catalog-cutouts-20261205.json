@@ -1,0 +1,109 @@
+{
+  "batch": "catalog-cutouts-20261205",
+  "source": "SẢN PHẨM TÁCH NỀN",
+  "items": [
+    {
+      "source_file": "1.png",
+      "source_sha256": "285a4c5a07a663ba2a36b3f1573b1a49bc05ad1b7ad2cc0fc885907f6742405b",
+      "sku": "XTN2027-BANH-SU-KEM",
+      "name": "Bánh su kem truyền thống",
+      "product_id": "4adbf827-0979-5f08-a298-446d6409d56f",
+      "variant_id": "3b2b121a-fab3-5063-b5d2-9a0c012b95d0",
+      "create": false,
+      "asset_path": "public/products/xtn2027/cutouts-20261205/banh-su-kem-068bc4366d79.webp",
+      "image_sha256": "068bc4366d79ca090369c3d1e25541bd079a1081eaed945167905415707996de",
+      "image_bytes": 100848
+    },
+    {
+      "source_file": "2.png",
+      "source_sha256": "8654cddd5d42debe3d1cce2f7faa0957d040358ee8376b6210c39289a2c11886",
+      "sku": "XTN2027-BANH-MI-PHO-MAI",
+      "name": "Bánh mì phô mai sâu bò",
+      "product_id": "e01871a2-a31f-52fd-9fb7-fac59bc5ebe1",
+      "variant_id": "9b8959e5-ceb1-50d6-a89f-170c4b627037",
+      "create": false,
+      "asset_path": "public/products/xtn2027/cutouts-20261205/banh-mi-pho-mai-30390d50e71d.webp",
+      "image_sha256": "30390d50e71d71e0b8f7730110a2d687f86a0d2ba3071d2cb682da1e5b612891",
+      "image_bytes": 134766
+    },
+    {
+      "source_file": "3.png",
+      "source_sha256": "93ba68a5bc869553a1c220881c603036024547ee40748548c5f23f7f5e81f7d1",
+      "sku": "XTN2027-BANH-TRANG",
+      "name": "Bánh tráng Xì Lay vị cay",
+      "product_id": "d83fb597-4183-54dc-9217-8b5714fff78b",
+      "variant_id": "5175010a-816f-5ea0-ba76-c9cb617c1228",
+      "create": false,
+      "asset_path": "public/products/xtn2027/cutouts-20261205/banh-trang-xi-lay-cay-551a1d36b24b.webp",
+      "image_sha256": "551a1d36b24b0da7155bce14ffabe3f9473020fe5d4e078379c4ea4992177139",
+      "image_bytes": 151624,
+      "rename": true
+    },
+    {
+      "source_file": "4.png",
+      "source_sha256": "4ce7b8a2af14076a2e74796d034ed03ca2bf931b252b68c9426019f289b3e21e",
+      "sku": "XTN2027-BANH-TRANG-XI-LAY-PHO-MAI",
+      "name": "Bánh tráng Xì Lay vị phô mai",
+      "product_id": "d723d5d5-5910-5d30-bcee-7aa629d65cea",
+      "variant_id": "0f8f8135-7c12-5df2-917a-51125113381f",
+      "create": true,
+      "price_vnd": 15000,
+      "initial_stock": 1000,
+      "asset_path": "public/products/xtn2027/cutouts-20261205/banh-trang-xi-lay-pho-mai-dd07a57d0831.webp",
+      "image_sha256": "dd07a57d08316498746fa22b1df668dff3b73774190ea2a203da8c21c614d4c0",
+      "image_bytes": 112856
+    },
+    {
+      "source_file": "5.png",
+      "source_sha256": "e33af1b7b18afd74f095720e544167b4db8c329cb464fcab288b37159dab7628",
+      "sku": "XTN2027-MOC-KHOA",
+      "name": "Móc khóa",
+      "product_id": "124f446a-c491-5f68-860c-3cbc0afa07dd",
+      "variant_id": "ce842449-48e0-5bc1-b2e2-734a729e4f94",
+      "create": false,
+      "asset_path": "public/products/xtn2027/cutouts-20261205/moc-khoa-linh-vat-fc270833fcdb.webp",
+      "image_sha256": "fc270833fcdbd097f810b08753c599b50a780bdd5577a2778825dec1101e726e",
+      "image_bytes": 37692
+    },
+    {
+      "source_file": "6.png",
+      "source_sha256": "15bb080cfbd71b904235a45c168b74e8eedccaf5a610b0458c42fd8551419b53",
+      "sku": "XTN2027-DAY-DEO-THE",
+      "name": "Dây đeo thẻ",
+      "product_id": "b0c2f8ad-18c1-5411-82ad-3c3f14f426d3",
+      "variant_id": "5dbe0c63-9703-5bde-ada6-9792725c63eb",
+      "create": false,
+      "asset_path": "public/products/xtn2027/cutouts-20261205/day-deo-the-e908953e50fc.webp",
+      "image_sha256": "e908953e50fc254e7848caf7141a1e83d8a4f1734275e1580422b7ba27786e54",
+      "image_bytes": 76004
+    },
+    {
+      "source_file": "7.png",
+      "source_sha256": "9fbd9e6b83b962de67c3ec76828dec28138cbd662b1715c4891e0fcc3fe50534",
+      "sku": "XTN2027-MOC-KHOA-BACH-KHOA",
+      "name": "Móc khóa Bách khoa",
+      "product_id": "9c52c00e-041b-5f0a-96db-cefb035239c8",
+      "variant_id": "06c4ff38-0888-5c49-a1cb-062d27711659",
+      "create": true,
+      "price_vnd": 15000,
+      "initial_stock": 1000,
+      "asset_path": "public/products/xtn2027/cutouts-20261205/moc-khoa-bach-khoa-a5144d254cea.webp",
+      "image_sha256": "a5144d254ceaa5373cb02394a8d267a793b96038b2ac7a97da670e6af68cf4a8",
+      "image_bytes": 26840
+    },
+    {
+      "source_file": "8.png",
+      "source_sha256": "c8d05a6589343b1b2869d4ec7b1c3570964f771759d6338b4252ad9ae20adcc3",
+      "sku": "XTN2027-MOC-KHOA-DUT",
+      "name": "Móc khóa DUT",
+      "product_id": "a3981d0c-eeb3-5f85-8389-33abe6289ca3",
+      "variant_id": "6191fe23-a428-5236-86f1-e1f7e446557c",
+      "create": true,
+      "price_vnd": 15000,
+      "initial_stock": 1000,
+      "asset_path": "public/products/xtn2027/cutouts-20261205/moc-khoa-dut-c64e187b8f98.webp",
+      "image_sha256": "c64e187b8f984d20e6b4d1afb5f58bc8d516f9e8e9d6248b4740e1e9a124c985",
+      "image_bytes": 41656
+    }
+  ]
+}
