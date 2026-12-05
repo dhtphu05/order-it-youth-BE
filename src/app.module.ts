@@ -17,6 +17,7 @@ import { AuthModule } from './auth/auth.module';
 import { DonationsModule } from './donations/donations.module';
 import { PublicSalesModule } from './public-sales/public-sales.module';
 import { CampaignDonationsModule } from './campaign-donations/campaign-donations.module';
+import { SalesLeaderboardModule } from './leaderboard/sales-leaderboard.module';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { CampaignDonationsModule } from './campaign-donations/campaign-donations
     DonationsModule,
     PublicSalesModule,
     CampaignDonationsModule,
+    SalesLeaderboardModule,
   ],
 })
 export class AppModule {}
