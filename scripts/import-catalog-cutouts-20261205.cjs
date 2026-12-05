@@ -9,6 +9,7 @@ const normalize = (value) => value.normalize('NFC').trim().toLocaleLowerCase('vi
 const json = (value) => JSON.stringify(value, (_key, item) => typeof item === 'bigint' ? item.toString() : item, 2) + '\n';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const hash = /^[0-9a-f]{64}$/i;
+const assetsFor = (item) => [item, ...(item.gallery_assets ?? []).map((asset) => ({ ...asset, sku: item.sku }))];
 
 function validateManifest(manifest) {
   assert(typeof manifest.batch === 'string' && /^[a-z0-9-]{1,80}$/.test(manifest.batch), 'Invalid manifest batch');
@@ -21,10 +22,13 @@ function validateManifest(manifest) {
     assert(typeof item.create === 'boolean' && typeof item.name === 'string' && item.name.trim() && item.name.length <= 160, 'Invalid product metadata');
     assert(item.rename === undefined || item.rename === false || (item.rename === true && !item.create && item.sku === 'XTN2027-BANH-TRANG'), 'Unauthorized product rename');
     assert(typeof item.sku === 'string' && item.sku.trim() && item.sku.length <= 60, 'Invalid SKU');
-    assert(typeof item.source_file === 'string' && hash.test(item.source_sha256) && hash.test(item.image_sha256), 'Invalid image provenance');
-    assert(Number.isSafeInteger(item.image_bytes) && item.image_bytes >= 16 && item.image_bytes <= 10 * 1024 * 1024, 'Invalid image size');
-    assert(typeof item.asset_path === 'string' && item.asset_path.startsWith('public/products/') && item.asset_path.endsWith('.webp')
-      && !item.asset_path.includes('\\') && path.posix.normalize(item.asset_path) === item.asset_path && !item.asset_path.split('/').includes('..'), 'Invalid asset path');
+    assert(item.gallery_assets === undefined || Array.isArray(item.gallery_assets), 'Invalid product gallery');
+    for (const asset of assetsFor(item)) {
+      assert(typeof asset.source_file === 'string' && hash.test(asset.source_sha256) && hash.test(asset.image_sha256), 'Invalid image provenance');
+      assert(Number.isSafeInteger(asset.image_bytes) && asset.image_bytes >= 16 && asset.image_bytes <= 10 * 1024 * 1024, 'Invalid image size');
+      assert(typeof asset.asset_path === 'string' && asset.asset_path.startsWith('public/products/') && asset.asset_path.endsWith('.webp')
+        && !asset.asset_path.includes('\\') && path.posix.normalize(asset.asset_path) === asset.asset_path && !asset.asset_path.split('/').includes('..'), 'Invalid asset path');
+    }
     if (item.create) assert(Number.isSafeInteger(item.price_vnd) && item.price_vnd > 0 && item.price_vnd <= 2147483647
       && Number.isSafeInteger(item.initial_stock) && item.initial_stock >= 0 && item.initial_stock <= 2147483647, 'Invalid initial price or stock');
   }
@@ -58,11 +62,14 @@ function buildPlan(manifest, products, commit) {
     const product = products.find((row) => row.id === item.product_id);
     const variant = product?.variants.find((row) => row.id === item.variant_id);
     const imageUrl = assetUrl(item, commit);
+    const beforeImages = product?.image_urls ?? [];
+    const afterImages = item.gallery_assets?.length ? assetsFor(item).map((asset) => assetUrl(asset, commit)) : beforeImages;
     const name = item.rename ? item.name : product?.name ?? item.name;
     return { product_id: item.product_id, variant_id: item.variant_id, sku: item.sku, name,
-      action: !product ? 'create' : product.name !== name ? 'rename' : product.image_url !== imageUrl ? 'update-image' : 'unchanged',
+      action: !product ? 'create' : product.name !== name ? 'rename' : product.image_url !== imageUrl || JSON.stringify(beforeImages) !== JSON.stringify(afterImages) ? 'update-image' : 'unchanged',
       before_name: product?.name ?? null, after_name: name,
       before_image_url: product?.image_url ?? null, after_image_url: imageUrl,
+      before_image_urls: beforeImages, after_image_urls: afterImages,
       price_vnd: variant?.price_vnd ?? item.price_vnd, stock: variant?.stock ?? item.initial_stock,
       initial_stock_added: product ? 0 : item.initial_stock };
   });
@@ -75,14 +82,14 @@ function verifyBytes(bytes, item) {
 }
 async function verifyLocalAssets(manifest, webRoot) {
   const root = await fs.realpath(webRoot);
-  for (const item of manifest.items) {
+  for (const item of manifest.items.flatMap(assetsFor)) {
     const file = await fs.realpath(path.resolve(root, item.asset_path));
     assert(file.startsWith(root + path.sep), 'Asset escapes web root');
     verifyBytes(await fs.readFile(file), item);
   }
 }
 async function verifyRemoteAssets(manifest, commit, fetchImpl) {
-  for (const item of manifest.items) {
+  for (const item of manifest.items.flatMap(assetsFor)) {
     const response = await fetchImpl(assetUrl(item, commit), { signal: AbortSignal.timeout(30000), redirect: 'error' });
     assert(response.ok && response.headers.get('content-type')?.startsWith('image/'), `Published image unavailable: ${item.sku}`);
     verifyBytes(Buffer.from(await response.arrayBuffer()), item);
@@ -97,7 +104,7 @@ async function applyCatalog(prisma, manifest, commit) {
       const change = plan[index];
       if (change.action === 'unchanged') continue;
       if (change.action === 'create') {
-        await tx.products.create({ data: { id: item.product_id, name: item.name, image_url: change.after_image_url } });
+        await tx.products.create({ data: { id: item.product_id, name: item.name, image_url: change.after_image_url, image_urls: change.after_image_urls } });
         await tx.product_variants.create({ data: { id: item.variant_id, product_id: item.product_id, sku: item.sku,
           price_vnd: item.price_vnd, stock: item.initial_stock } });
         if (item.initial_stock) await tx.stock_movements.create({ data: { variant_id: item.variant_id,
@@ -106,12 +113,14 @@ async function applyCatalog(prisma, manifest, commit) {
         // Only the explicitly approved spicy-flavor rename may change an existing name.
         await tx.products.update({ where: { id: item.product_id }, data: {
           ...(change.before_image_url !== change.after_image_url ? { image_url: change.after_image_url } : {}),
+          ...(JSON.stringify(change.before_image_urls) !== JSON.stringify(change.after_image_urls) ? { image_urls: change.after_image_urls } : {}),
           ...(change.action === 'rename' ? { name: change.after_name } : {}),
         } });
       }
       await tx.audit_logs.create({ data: { action: 'CATALOG_CUTOUT_IMPORT', entity: 'products', entity_id: item.product_id,
         details: { batch: manifest.batch, sku: item.sku, source_sha256: item.source_sha256, image_sha256: item.image_sha256,
           before_image_url: change.before_image_url, after_image_url: change.after_image_url,
+          before_image_urls: change.before_image_urls, after_image_urls: change.after_image_urls,
           before_name: change.before_name, after_name: change.after_name, initial_stock_added: change.initial_stock_added } } });
     }
     return plan;

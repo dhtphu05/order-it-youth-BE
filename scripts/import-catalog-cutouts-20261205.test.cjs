@@ -9,9 +9,11 @@ const source = require('./catalog-cutouts-20261205.json');
 const COMMIT = 'a'.repeat(40);
 const webp = Buffer.alloc(24);
 webp.write('RIFF'); webp.writeUInt32LE(16, 4); webp.write('WEBP', 8); webp.write('VP8 ', 12); webp.writeUInt32LE(4, 16);
-const manifest = () => ({ ...source, items: source.items.map((item) => ({ ...item, image_bytes: webp.length, image_sha256: createHash('sha256').update(webp).digest('hex') })) });
+const mockAsset = (item) => ({ ...item, image_bytes: webp.length, image_sha256: createHash('sha256').update(webp).digest('hex') });
+const allAssets = (data) => data.items.flatMap((item) => [item, ...(item.gallery_assets ?? [])]);
+const manifest = () => ({ ...source, items: source.items.map((item) => ({ ...mockAsset(item), ...(item.gallery_assets ? { gallery_assets: item.gallery_assets.map(mockAsset) } : {}) })) });
 const initial = (data) => data.items.filter((item) => !item.create).map((item, index) => ({
-  id: item.product_id, name: item.rename ? 'Bánh tráng' : `Operator renamed ${index}`, image_url: `https://old.test/${index}.webp`,
+  id: item.product_id, name: item.rename ? 'Bánh tráng' : `Operator renamed ${index}`, image_url: `https://old.test/${index}.webp`, image_urls: [],
   description: 'Keep description', is_donation_item: true, variants: [{ id: item.variant_id, product_id: item.product_id,
     sku: item.sku, price_vnd: 25000 + index, price_version: 998n, stock: 949 + index, option1: 'Keep option' }],
 }));
@@ -23,7 +25,7 @@ function database(products) {
     products: {
       findMany: async () => { events.push('read'); return structuredClone(rows); },
       create: async ({ data }) => { events.push('product:create'); rows = [...rows, { ...data, variants: [] }]; return data; },
-      update: async ({ where, data }) => { events.push('product:update'); assert.ok(Object.keys(data).every((key) => ['image_url', 'name'].includes(key))); rows = rows.map((row) => row.id === where.id ? { ...row, ...data } : row); return rows.find((row) => row.id === where.id); },
+      update: async ({ where, data }) => { events.push('product:update'); assert.ok(Object.keys(data).every((key) => ['image_url', 'image_urls', 'name'].includes(key))); rows = rows.map((row) => row.id === where.id ? { ...row, ...data } : row); return rows.find((row) => row.id === where.id); },
     },
     product_variants: { create: async ({ data }) => { events.push('variant:create'); const variant = { ...data, price_version: 42n }; rows = rows.map((row) => row.id === data.product_id ? { ...row, variants: [...row.variants, variant] } : row); return variant; } },
     stock_movements: { create: async ({ data }) => { events.push('stock:create'); movements = [...movements, data]; } },
@@ -39,7 +41,7 @@ function database(products) {
 async function files(t, data) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'catalog-cutouts-test-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  for (const item of data.items) { const file = path.join(root, item.asset_path); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, webp); }
+  for (const item of allAssets(data)) { const file = path.join(root, item.asset_path); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, webp); }
   return { root, reports: path.join(root, 'reports') };
 }
 const remote = async () => ({ ok: true, headers: new Headers({ 'content-type': 'image/webp' }), arrayBuffer: async () => webp });
@@ -48,7 +50,7 @@ test('dry-run records a private snapshot/plan without remote calls or any DB wri
   const data = manifest(), dirs = await files(t, data), db = database(initial(data));
   const result = await main([dirs.root, dirs.reports, COMMIT], { manifest: data, prisma: db.prisma, fetchImpl: async () => { throw new Error('Unexpected network'); }, log: () => {} });
   assert.equal(result.mode, 'dry-run');
-  assert.equal(result.changes.filter((row) => row.action === 'create').length, 3);
+  assert.equal(result.changes.filter((row) => row.action === 'create').length, 2);
   assert.deepEqual(db.events, ['read']);
   const names = await fs.readdir(dirs.reports);
   assert.ok(names.some((name) => name.startsWith('before-')));
@@ -66,7 +68,7 @@ test('first apply verifies all eight immutable remote images before writes; inve
   };
   const result = await main([dirs.root, dirs.reports, COMMIT, '--apply'], { manifest: data, prisma: db.prisma, fetchImpl, log: () => {} });
   assert.equal(result.mode, 'apply'); assert.equal(checked, 8);
-  assert.equal(db.rows().length, 8); assert.equal(db.movements().length, 3); assert.equal(db.audits().length, 8);
+  assert.equal(db.rows().length, 7); assert.equal(db.movements().length, 2); assert.equal(db.audits().length, 7);
   for (const original of before) {
     const current = db.rows().find((row) => row.id === original.id);
     const item = data.items.find((entry) => entry.product_id === original.id);
@@ -134,7 +136,7 @@ test('a failed remote image SHA aborts before transaction and cannot write any c
   let checked = 0;
   const changed = Buffer.from(webp); changed[20] ^= 1;
   await assert.rejects(main([dirs.root, dirs.reports, COMMIT, '--apply'], { manifest: data, prisma: db.prisma,
-    fetchImpl: async () => ({ ...await remote(), arrayBuffer: async () => ++checked === data.items.length ? changed : webp }), log: () => {} }), /checksum/i);
+    fetchImpl: async () => ({ ...await remote(), arrayBuffer: async () => ++checked === allAssets(data).length ? changed : webp }), log: () => {} }), /checksum/i);
   assert.equal(checked, 8);
   assert.deepEqual(db.events, ['read']);
 });

@@ -20,6 +20,7 @@ export class ProductsService {
       id: product.id,
       name: product.name,
       image_url: product.image_url ?? null,
+      image_urls: product.image_urls ?? [],
       description: product.description,
       is_donation_item: product.is_donation_item,
       variants: product.variants.map((variant) => ({

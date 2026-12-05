@@ -78,20 +78,6 @@
       "image_bytes": 76004
     },
     {
-      "source_file": "7.png",
-      "source_sha256": "9fbd9e6b83b962de67c3ec76828dec28138cbd662b1715c4891e0fcc3fe50534",
-      "sku": "XTN2027-MOC-KHOA-BACH-KHOA",
-      "name": "Móc khóa Bách khoa",
-      "product_id": "9c52c00e-041b-5f0a-96db-cefb035239c8",
-      "variant_id": "06c4ff38-0888-5c49-a1cb-062d27711659",
-      "create": true,
-      "price_vnd": 15000,
-      "initial_stock": 1000,
-      "asset_path": "public/products/xtn2027/cutouts-20261205/moc-khoa-bach-khoa-a5144d254cea.webp",
-      "image_sha256": "a5144d254ceaa5373cb02394a8d267a793b96038b2ac7a97da670e6af68cf4a8",
-      "image_bytes": 26840
-    },
-    {
       "source_file": "8.png",
       "source_sha256": "c8d05a6589343b1b2869d4ec7b1c3570964f771759d6338b4252ad9ae20adcc3",
       "sku": "XTN2027-MOC-KHOA-DUT",
@@ -103,7 +89,16 @@
       "initial_stock": 1000,
       "asset_path": "public/products/xtn2027/cutouts-20261205/moc-khoa-dut-c64e187b8f98.webp",
       "image_sha256": "c64e187b8f984d20e6b4d1afb5f58bc8d516f9e8e9d6248b4740e1e9a124c985",
-      "image_bytes": 41656
+      "image_bytes": 41656,
+      "gallery_assets": [
+        {
+          "source_file": "7.png",
+          "source_sha256": "9fbd9e6b83b962de67c3ec76828dec28138cbd662b1715c4891e0fcc3fe50534",
+          "asset_path": "public/products/xtn2027/cutouts-20261205/moc-khoa-bach-khoa-a5144d254cea.webp",
+          "image_sha256": "a5144d254ceaa5373cb02394a8d267a793b96038b2ac7a97da670e6af68cf4a8",
+          "image_bytes": 26840
+        }
+      ]
     }
   ]
 }

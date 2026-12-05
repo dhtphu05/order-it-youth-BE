@@ -156,6 +156,7 @@ model products {
   description      String?  @db.Text
   is_donation_item Boolean  @default(false)
   image_url        String?  @db.Text
+  image_urls       String[] @default([])
   created_at       DateTime @default(now()) @db.Timestamptz
   updated_at       DateTime @updatedAt @db.Timestamptz
 
