@@ -193,8 +193,31 @@ describe('Public sales and admin credential HTTP boundaries', () => {
     expect(JSON.stringify(response.body)).not.toContain('K7M9X');
   });
 
+  it('accepts and normalizes an optional customer phone', async () => {
+    await request(app.getHttpServer())
+      .post('/api/public/sales/checkout')
+      .send({ ...payload(), customer_phone: '  +84 (90) 123-4567  ' })
+      .expect(201);
+
+    expect(sales.checkout).toHaveBeenCalledWith({
+      ...payload(),
+      customer_phone: '+84901234567',
+    });
+  });
+
+  it('treats a blank customer phone like a missing phone', async () => {
+    await request(app.getHttpServer())
+      .post('/api/public/sales/checkout')
+      .send({ ...payload(), customer_phone: '  ' })
+      .expect(201);
+
+    expect(sales.checkout.mock.calls[0][0].customer_phone).toBeUndefined();
+  });
+
   it.each([
     ['blank customer name', () => ({ ...payload(), customer_name: '   ' })],
+    ['invalid customer phone', () => ({ ...payload(), customer_phone: '090ABC' })],
+    ['numeric customer phone', () => ({ ...payload(), customer_phone: 901234567 })],
     ['missing seller code', () => ({ ...payload(), seller_code: undefined })],
     ['missing idempotency key', () => ({ ...payload(), idem_key: undefined })],
     ['empty cart', () => ({ ...payload(), items: [] })],

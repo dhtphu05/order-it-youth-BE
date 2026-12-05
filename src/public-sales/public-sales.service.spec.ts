@@ -87,6 +87,18 @@ describe('PublicSalesService', () => {
     expect(JSON.stringify(result)).not.toContain('test-keyed-digest');
   });
 
+  it('passes the customer phone to order persistence and includes it in the retry fingerprint', async () => {
+    const input = { ...payload(), customer_phone: '0901234567' };
+    await service.checkout(input);
+    await service.checkout(input);
+    await service.checkout({ ...input, customer_phone: '0901234568' });
+
+    expect(orders.checkout.mock.calls[0][0].phone).toBe('0901234567');
+    const hashes = orders.checkout.mock.calls.map(([, context]) => context.requestHash);
+    expect(hashes[0]).toBe(hashes[1]);
+    expect(hashes[0]).not.toBe(hashes[2]);
+  });
+
   it('does not touch orders when the seller code is invalid or revoked', async () => {
     const invalidCode = new ForbiddenException({
       error_code: 'SALE_CODE_INVALID',

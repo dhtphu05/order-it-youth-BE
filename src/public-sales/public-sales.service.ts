@@ -16,6 +16,7 @@ export class PublicSalesService {
   async checkout(dto: PublicSaleDto) {
     const seller = await this.credentials.resolve(dto.seller_code);
     const name = normalizeCustomerName(dto.customer_name);
+    const phone = dto.customer_phone;
     const canonicalItems = dto.items
       .map((item) => ({
         variant_id: item.variant_id ?? null,
@@ -32,6 +33,7 @@ export class PublicSalesService {
           seller_user_id: seller.sellerUserId,
           team_id: seller.teamId,
           customer_name: name,
+          ...(phone && { customer_phone: phone }),
           items: canonicalItems,
         }),
       )
@@ -39,6 +41,7 @@ export class PublicSalesService {
     const order = await this.orders.checkout(
       {
         full_name: name,
+        ...(phone && { phone }),
         items: dto.items,
         idem_scope: 'public-sale',
         idem_key: dto.idem_key,

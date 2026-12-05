@@ -1,9 +1,10 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsOptional,
   IsString,
   IsUUID,
   Matches,
@@ -51,6 +52,17 @@ export class PublicSaleDto {
   @MinLength(1)
   @MaxLength(60)
   customer_name: string;
+
+  @ApiPropertyOptional({ description: 'Số điện thoại liên hệ của khách hàng.' })
+  @Transform(({ value }: { value: unknown }) => {
+    if (typeof value !== 'string') return value;
+    const phone = value.trim();
+    return phone ? phone.replace(/[\s().-]/g, '') : undefined;
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\+?\d{8,15}$/, { message: 'Số điện thoại không hợp lệ.' })
+  customer_phone?: string;
 
   @ApiProperty({ minLength: 5, maxLength: 5, writeOnly: true })
   @Transform(({ value }: { value: unknown }) =>
