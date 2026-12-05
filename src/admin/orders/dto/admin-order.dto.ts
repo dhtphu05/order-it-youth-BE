@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsDate,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -15,6 +16,11 @@ import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class AdminOrderListQueryDto extends PaginationQueryDto {
+  @IsOptional()
+  @IsIn(['active', 'deleted'])
+  @ApiPropertyOptional({ enum: ['active', 'deleted'], default: 'active' })
+  visibility?: 'active' | 'deleted';
+
   @IsOptional()
   @IsEnum(payment_status)
   @ApiPropertyOptional({

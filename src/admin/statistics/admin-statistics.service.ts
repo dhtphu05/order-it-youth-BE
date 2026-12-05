@@ -7,7 +7,7 @@ export class AdminStatisticsService {
   constructor(private readonly prisma: PrismaService) {}
 
   private buildDateFilter(from?: Date, to?: Date): Prisma.ordersWhereInput {
-    const where: Prisma.ordersWhereInput = {};
+    const where: Prisma.ordersWhereInput = { deleted_at: null };
     if (from && to) {
       where.created_at = { gte: from, lte: to };
     } else if (from) {
@@ -152,7 +152,7 @@ export class AdminStatisticsService {
                 COUNT(*) as total_orders,
                 SUM(CASE WHEN payment_status = 'SUCCESS' THEN grand_total_vnd ELSE 0 END) as revenue
             FROM orders
-            WHERE ${dateCondition}
+            WHERE deleted_at IS NULL AND ${dateCondition}
             GROUP BY DATE(created_at)
             ORDER BY DATE(created_at) DESC
         `;

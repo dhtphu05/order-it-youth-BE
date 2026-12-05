@@ -27,7 +27,7 @@ export class TeamShipmentsService {
     database: Prisma.TransactionClient = this.prisma,
   ) {
     const order = await database.orders.findUnique({
-      where: { code },
+      where: { code, deleted_at: null },
       include: { shipment: true },
     });
 
@@ -69,6 +69,7 @@ export class TeamShipmentsService {
     }
 
     const where: Prisma.ordersWhereInput = {
+      deleted_at: null,
       ...(isAdmin ? { team_id: { not: null } } : { team_id: { in: teamIds } }),
       NOT: teamWarehouseOrderFilter,
       order_status: { notIn: [OrderStatus.FULFILLED, OrderStatus.CANCELLED] },
@@ -112,6 +113,7 @@ export class TeamShipmentsService {
     const skip = (page - 1) * limit;
 
     const orderWhere: Prisma.ordersWhereInput = {
+      deleted_at: null,
       NOT: teamWarehouseOrderFilter,
       ...(!teamContext.isAdmin ? { team_id: { in: teamContext.teamIds } } : {}),
     };

@@ -390,6 +390,7 @@ export class TeamWarehouseReadService {
     }
     const where = {
       team_id: query.teamId,
+      deleted_at: null,
       AND: [visibility, searchOrders(query.q)],
     };
     const [total, rows] = await Promise.all([

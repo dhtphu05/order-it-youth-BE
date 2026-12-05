@@ -1,8 +1,5 @@
-import { assertWarehouseAllowsDelete } from '../admin/warehouse/warehouse-legacy-policy';
-import { lockPaymentOrder } from '../orders/helpers/lock-payment-order.helper';
 import {
   ForbiddenException,
-  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -87,7 +84,7 @@ export class TeamOrdersService {
     } = query;
     const skip = (page - 1) * limit;
 
-    const where: Prisma.ordersWhereInput = {};
+    const where: Prisma.ordersWhereInput = { deleted_at: null };
 
     if (!isAdmin) {
       where.team_id = { in: teamIds };
@@ -152,7 +149,7 @@ export class TeamOrdersService {
 
   async getOrderForTeams(teamIds: string[], code: string, isAdmin?: boolean) {
     const order = await this.prisma.orders.findUnique({
-      where: { code },
+      where: { code, deleted_at: null },
       include: {
         items: true,
         payments: true,
@@ -174,35 +171,5 @@ export class TeamOrdersService {
       ...this.toOrderResponseDto(order),
       warehouse_workflow_version: order.warehouse_batch_order?.batch.workflow_version,
     };
-  }
-
-  async deleteOrder(teamIds: string[], code: string, isAdmin?: boolean) {
-    const order = await this.prisma.orders.findUnique({
-      where: { code },
-    });
-
-    if (!order) {
-      throw new NotFoundException('ORDER_NOT_FOUND');
-    }
-
-    if (!isAdmin && (!order.team_id || !teamIds.includes(order.team_id))) {
-      throw new ForbiddenException('ORDER_NOT_IN_TEAM');
-    }
-
-    if (order.seller_name_snapshot != null) {
-      throw new ConflictException({ error_code: 'SALE_ORDER_CANNOT_BE_DELETED',
-        message: 'Đơn TNV cần được giữ để đối soát. Hãy liên hệ quản trị viên để hủy đơn chưa thanh toán.' });
-    }
-
-    await this.prisma.$transaction(async (tx) => {
-      const current = await lockPaymentOrder(tx, order.id);
-      if (!isAdmin && (!current.team_id || !teamIds.includes(current.team_id))) {
-        throw new ForbiddenException('ORDER_NOT_IN_TEAM');
-      }
-      await assertWarehouseAllowsDelete(tx, order.id);
-      await tx.orders.delete({ where: { code } });
-    });
-
-    return { ok: true, message: 'Order deleted successfully' };
   }
 }

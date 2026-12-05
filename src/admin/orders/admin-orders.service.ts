@@ -15,9 +15,15 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { OrdersService } from '../../orders/orders.service';
 import { TeamWarehouseCommands } from '../warehouse/team-warehouse-commands.service';
-import { assertLegacyFulfilment, assertWarehouseAllowsDelete, teamWarehouseConflict } from '../warehouse/warehouse-legacy-policy';
+import { assertLegacyFulfilment, teamWarehouseConflict } from '../warehouse/warehouse-legacy-policy';
 import { CheckoutOrderDto } from '../../orders/dto/checkout-order.dto';
-import { lockPaymentOrder, lockPendingPaymentOrder, orderStatusAfterPayment } from '../../orders/helpers/lock-payment-order.helper';
+import {
+  assertOrderNotDeleted,
+  lockPaymentOrder,
+  lockPendingPaymentOrder,
+  orderStatusAfterPayment,
+} from '../../orders/helpers/lock-payment-order.helper';
+import { archiveOrder, orderDeletionBlocker } from './admin-order-deletion';
 import {
   AdminConfirmPaymentDto,
   AdminOrderListQueryDto,
@@ -42,7 +48,10 @@ export class AdminOrdersService {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
 
-    const where: Prisma.ordersWhereInput = {};
+    const showDeleted = query.visibility === 'deleted';
+    const where: Prisma.ordersWhereInput = {
+      deleted_at: showDeleted ? { not: null } : null,
+    };
 
     if (query.paymentStatus) {
       where.payment_status = query.paymentStatus;
@@ -74,7 +83,9 @@ export class AdminOrdersService {
       this.prisma.orders.findMany({
         where,
         include: this.orderInclude(),
-        orderBy: { created_at: 'desc' },
+        orderBy: showDeleted
+          ? [{ deleted_at: 'desc' }, { id: 'desc' }]
+          : [{ created_at: 'desc' }, { id: 'desc' }],
         skip: (page - 1) * limit,
         take: limit,
       }),
@@ -88,16 +99,24 @@ export class AdminOrdersService {
       where: { code },
       include: {
         ...this.orderInclude(),
-        warehouse_batch_order: { select: { batch: { select: { workflow_version: true } } } },
+        warehouse_batch_order: {
+          select: { id: true, batch: { select: { workflow_version: true } } },
+        },
       },
     });
     if (!order) {
       throw new NotFoundException('Order not found');
     }
+    const can_delete = !(await orderDeletionBlocker(this.prisma, order));
     const { warehouse_batch_order, ...detail } = order;
-    return warehouse_batch_order
-      ? { ...detail, warehouse_workflow_version: warehouse_batch_order.batch.workflow_version }
-      : detail;
+    return {
+      ...detail,
+      can_delete,
+      ...(warehouse_batch_order && {
+        warehouse_workflow_version:
+          warehouse_batch_order.batch.workflow_version,
+      }),
+    };
   }
 
   async confirmPayment(code: string, dto: AdminConfirmPaymentDto) {
@@ -209,7 +228,7 @@ export class AdminOrdersService {
     );
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
-      await lockPaymentOrder(tx, order.id);
+      assertOrderNotDeleted(await lockPaymentOrder(tx, order.id));
       await assertLegacyFulfilment(tx, order.id);
       const updated = await tx.orders.update({
         where: { id: order.id },
@@ -247,7 +266,7 @@ export class AdminOrdersService {
     const now = new Date();
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
-      await lockPaymentOrder(tx, order.id);
+      assertOrderNotDeleted(await lockPaymentOrder(tx, order.id));
       await assertLegacyFulfilment(tx, order.id);
       const updated = await tx.orders.update({
         where: { id: order.id },
@@ -290,7 +309,7 @@ export class AdminOrdersService {
     );
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
-      await lockPaymentOrder(tx, order.id);
+      assertOrderNotDeleted(await lockPaymentOrder(tx, order.id));
       await assertLegacyFulfilment(tx, order.id);
       const updated = await tx.orders.update({
         where: { id: order.id },
@@ -333,7 +352,7 @@ export class AdminOrdersService {
     }
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
-      await lockPaymentOrder(tx, order.id);
+      assertOrderNotDeleted(await lockPaymentOrder(tx, order.id));
       await assertLegacyFulfilment(tx, order.id);
       const updated = await tx.orders.update({
         where: { id: order.id },
@@ -400,7 +419,7 @@ export class AdminOrdersService {
     const cancelledAt = new Date();
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
-      await lockPaymentOrder(tx, order.id);
+      assertOrderNotDeleted(await lockPaymentOrder(tx, order.id));
       await assertLegacyFulfilment(tx, order.id);
       const updated = await tx.orders.update({
         where: { id: order.id },
@@ -440,6 +459,7 @@ export class AdminOrdersService {
       const changed = await tx.orders.updateMany({
         where: {
           id: order.id,
+          deleted_at: null,
           order_status: OrderStatus.CREATED,
           payment_status: payment_status.PENDING,
           stock_restored_at: null,
@@ -455,6 +475,7 @@ export class AdminOrdersService {
           where: { id: order.id },
           include: this.orderInclude(),
         });
+        if (current) assertOrderNotDeleted(current);
         if (
           current?.order_status === OrderStatus.CANCELLED &&
           current.seller_name_snapshot != null &&
@@ -554,6 +575,7 @@ export class AdminOrdersService {
     if (!order) {
       throw new NotFoundException('Order not found');
     }
+    assertOrderNotDeleted(order);
     return order;
   }
 
@@ -579,26 +601,7 @@ export class AdminOrdersService {
       team: { select: { id: true, code: true, name: true } },
     };
   }
-  async deleteOrder(id: string) {
-    const order = await this.prisma.orders.findUnique({ where: { id } });
-    if (!order) {
-      throw new NotFoundException('Order not found');
-    }
-
-    if (order.seller_name_snapshot != null) {
-      throw new ConflictException({
-        error_code: 'SALE_ORDER_CANNOT_BE_DELETED',
-        message:
-          'Đơn TNV cần được giữ để đối soát. Hãy dùng thao tác hủy đơn chưa thanh toán.',
-      });
-    }
-
-    await this.prisma.$transaction(async (tx) => {
-      await lockPaymentOrder(tx, id);
-      await assertWarehouseAllowsDelete(tx, id);
-      await tx.orders.delete({ where: { id } });
-    });
-
-    return { message: 'Order deleted successfully', id };
+  async deleteOrder(id: string, adminId: string) {
+    return this.prisma.$transaction((tx) => archiveOrder(tx, id, adminId));
   }
 }

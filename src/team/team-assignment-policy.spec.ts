@@ -154,16 +154,14 @@ describe('assignment uses trusted ownership and preserves progress', () => {
 });
 
 describe('team order read permissions', () => {
-  it('includes MANAGER and STAFF memberships for list/detail while delete remains STAFF-only', async () => {
-    const service = { listOrdersForTeams: jest.fn(), getOrderForTeams: jest.fn(), deleteOrder: jest.fn() };
+  it('includes MANAGER and STAFF memberships for list and detail', async () => {
+    const service = { listOrdersForTeams: jest.fn(), getOrderForTeams: jest.fn() };
     const controller = new TeamOrdersController(service as unknown as TeamOrdersService, {} as TeamOrderPaymentService);
     const request = { teamContext: { teamIds: ['staff-team', 'managed-team'], rolesByTeam: { 'staff-team': 'STAFF', 'managed-team': 'MANAGER' } } };
     await controller.listOrders(request, {});
     await controller.getOrder(request, 'IT-1');
-    await controller.deleteOrder(request, 'IT-1');
     expect(service.listOrdersForTeams).toHaveBeenCalledWith(['staff-team', 'managed-team'], {}, undefined);
     expect(service.getOrderForTeams).toHaveBeenCalledWith(['staff-team', 'managed-team'], 'IT-1', undefined);
-    expect(service.deleteOrder).toHaveBeenCalledWith(['staff-team'], 'IT-1', undefined);
   });
 });
 

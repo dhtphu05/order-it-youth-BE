@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   Delete,
@@ -317,9 +318,9 @@ export class AdminOrdersController {
 
   @Delete(':id')
   @ApiOperation({
-    summary: 'Delete order',
+    summary: 'Archive an eligible order',
     description:
-      'Permanently delete an order and its associated data (items, payments, shipments).',
+      'Remove an unused order from active work and keep its history.',
   })
   @ApiParam({
     name: 'id',
@@ -334,7 +335,15 @@ export class AdminOrdersController {
     status: 404,
     description: 'Order not found.',
   })
-  delete(@Param('id') id: string) {
-    return this.service.deleteOrder(id);
+  @ApiResponse({
+    status: 409,
+    description: 'The current order state cannot be deleted.',
+    type: ErrorResponseDto,
+  })
+  delete(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() admin: AuthenticatedUser,
+  ) {
+    return this.service.deleteOrder(id, admin.id);
   }
 }

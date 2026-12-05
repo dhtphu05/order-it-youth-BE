@@ -327,6 +327,7 @@ model orders {
   seller_name_snapshot String? @db.VarChar(120)
   seller_team_name_snapshot String? @db.VarChar(120)
   stock_restored_at DateTime? @db.Timestamptz
+  deleted_at       DateTime?        @db.Timestamptz
   fulfillment_type fulfillment_type @default(PICKUP_SCHOOL)
   full_name        String           @db.VarChar(120)
   phone            String           @db.VarChar(20)
@@ -364,6 +365,7 @@ model orders {
   @@index([payment_status], map: "idx_orders_payment_status")
   @@index([phone], map: "idx_orders_phone")
   @@index([seller_user_id], map: "idx_orders_seller")
+  @@index([deleted_at], map: "idx_orders_deleted_at")
 }
 
 model order_items {
@@ -541,6 +543,7 @@ model idempotency_keys {
 
   @@unique([scope, key])
   @@index([scope], map: "idx_idem_scope")
+  @@index([order_code], map: "idx_idem_order_code")
 }
 
 /// ==== 9) Sao kê & Nhật ký (Tuỳ chọn) ====
@@ -559,6 +562,7 @@ model bank_transactions {
 
   @@index([amount_vnd], map: "idx_bank_tx_amount")
   @@index([narrative], map: "idx_bank_tx_narrative")
+  @@index([matched_order_code], map: "idx_bank_tx_order_code")
 }
 
 model audit_logs {

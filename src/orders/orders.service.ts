@@ -25,6 +25,7 @@ import { CheckoutOrderDto } from './dto/checkout-order.dto';
 import { OrderResponseDto } from './dto/order-response.dto';
 import { PaymentIntentResponseDto } from './dto/payment-intent-response.dto';
 import { generateOrderCode } from './helpers/order-code.helper';
+import { assertOrderNotDeleted } from './helpers/lock-payment-order.helper';
 import { buildPublicSaleMemo } from './helpers/public-sale.helper';
 import {
   buildVietQrPayload,
@@ -152,6 +153,7 @@ export class OrdersService {
       });
       if (order) {
         this.validateReplayCreator(order, creatorId, publicSale);
+        assertOrderNotDeleted(order);
         return this.toOrderResponse(order);
       }
     }
@@ -457,6 +459,7 @@ export class OrdersService {
           });
           if (found) {
             this.validateReplayCreator(found, creatorId, publicSale);
+            assertOrderNotDeleted(found);
             return this.toOrderResponse(found);
           }
         }
@@ -600,6 +603,7 @@ export class OrdersService {
       );
     }
 
+    assertOrderNotDeleted(order);
     if (order.order_status === OrderStatus.CANCELLED) {
       throw new ConflictException(
         this.buildErrorPayload(

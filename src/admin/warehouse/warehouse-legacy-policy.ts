@@ -23,19 +23,3 @@ export function teamWarehouseConflict() {
       'Đơn đang theo dõi trong kho đội. Hãy thao tác từ màn kho hoặc Đơn của tôi.',
   });
 }
-
-export async function assertWarehouseAllowsDelete(
-  tx: Prisma.TransactionClient,
-  orderId: string,
-) {
-  const row = await tx.warehouse_batch_orders.findUnique({
-    where: { order_id: orderId },
-    select: { id: true },
-  });
-  if (row) {
-    throw new ConflictException({
-      error_code: 'WAREHOUSE_ORDER_CANNOT_BE_DELETED',
-      message: 'Đơn đã vào đợt kho cần được giữ lại để đối soát.',
-    });
-  }
-}

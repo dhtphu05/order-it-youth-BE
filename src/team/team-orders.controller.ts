@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  Delete,
   Get,
   Param,
   Post,
@@ -62,16 +61,5 @@ export class TeamOrdersController {
       code,
       isAdmin,
     );
-  }
-
-  @Delete(':code')
-  async deleteOrder(@Req() req, @Param('code') code: string) {
-    const { teamIds, rolesByTeam, isAdmin } = req.teamContext;
-
-    const filteredTeamIds = isAdmin
-      ? teamIds
-      : teamIds.filter((id) => rolesByTeam[id] === 'STAFF');
-
-    return this.teamOrdersService.deleteOrder(filteredTeamIds, code, isAdmin);
   }
 }

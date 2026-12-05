@@ -134,7 +134,7 @@ export class SalesLeaderboardService {
             )
           )) AS "isDemo"
         FROM orders o CROSS JOIN permitted_scope s
-        WHERE o.payment_status = 'SUCCESS' AND o.order_status <> 'CANCELLED'
+        WHERE o.deleted_at IS NULL AND o.payment_status = 'SUCCESS' AND o.order_status <> 'CANCELLED'
           AND (s."teamId" IS NULL OR o.team_id = s."teamId")
           AND (${from}::timestamptz IS NULL OR o.created_at >= ${from}::timestamptz)
           AND (${to}::timestamptz IS NULL OR o.created_at <= ${to}::timestamptz)

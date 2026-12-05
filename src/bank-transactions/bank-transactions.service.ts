@@ -52,6 +52,13 @@ export class BankTransactionsService {
       data.raw = dto.raw as Prisma.InputJsonValue;
     }
 
-    return this.prisma.bank_transactions.create({ data });
+    if (!dto.matched_order_code)
+      return this.prisma.bank_transactions.create({ data });
+
+    return this.prisma.$transaction(async (tx) => {
+      // Serialize receipt recording with an attempted order deletion.
+      await tx.$queryRaw`SELECT id FROM orders WHERE code = ${dto.matched_order_code} FOR UPDATE`;
+      return tx.bank_transactions.create({ data });
+    });
   }
 }

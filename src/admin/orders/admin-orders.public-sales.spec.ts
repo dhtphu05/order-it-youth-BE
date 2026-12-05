@@ -71,7 +71,12 @@ describe('pending volunteer-sale cancellation', () => {
       seller_name_snapshot: 'TNV A',
       stock_restored_at: null,
     };
-    const cancelledOrder = { ...order, order_status: 'CANCELLED' };
+    const cancelledOrder = {
+      ...order,
+      order_status: 'CANCELLED',
+      payments: [],
+    };
+    const warehouse = { id: 'row', batch: { workflow_version: 1 } };
     const tx = {
       orders: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -90,7 +95,10 @@ describe('pending volunteer-sale cancellation', () => {
         findUnique: jest
           .fn()
           .mockResolvedValueOnce(order)
-          .mockResolvedValue(cancelledOrder),
+          .mockResolvedValue({
+            ...cancelledOrder,
+            warehouse_batch_order: warehouse,
+          }),
       },
       $transaction: jest.fn(async (work) => work(tx)),
     };
@@ -98,10 +106,10 @@ describe('pending volunteer-sale cancellation', () => {
 
     await expect(
       service.cancel(order.code, { reason: 'Khách hủy' }),
-    ).resolves.toEqual(cancelledOrder);
+    ).resolves.toMatchObject(cancelledOrder);
     await expect(
       service.cancel(order.code, { reason: 'Khách hủy' }),
-    ).resolves.toEqual(cancelledOrder);
+    ).resolves.toMatchObject(cancelledOrder);
 
     expect(tx.orders.updateMany).toHaveBeenCalledTimes(1);
     expect(tx.orders.updateMany).toHaveBeenCalledWith(

@@ -1,4 +1,8 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { OrderStatus, payment_status, Prisma } from '@prisma/client';
 
 export async function lockPaymentOrder(
@@ -15,8 +19,18 @@ export function orderStatusAfterPayment(status: OrderStatus): OrderStatus {
   return status === OrderStatus.CREATED ? OrderStatus.PAID : status;
 }
 
+export function assertOrderNotDeleted(order: { deleted_at?: Date | null }) {
+  if (order.deleted_at) {
+    throw new ConflictException({
+      error_code: 'ORDER_DELETED',
+      message: 'Đơn hàng đã được xóa. Vui lòng liên hệ đội phụ trách.',
+    });
+  }
+}
+
 export async function lockPendingPaymentOrder(tx: Prisma.TransactionClient, orderId: string) {
   const order = await lockPaymentOrder(tx, orderId);
+  assertOrderNotDeleted(order);
   if (order.order_status === OrderStatus.CANCELLED || order.stock_restored_at) {
     throw new BadRequestException({
       error_code: 'ORDER_CANCELLED',
