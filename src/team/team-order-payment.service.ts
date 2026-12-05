@@ -145,6 +145,7 @@ export class TeamOrderPaymentService {
       code: string;
       grand_total_vnd: number;
       order_status: OrderStatus;
+      payment_method: payment_method;
     },
     actor: { id: string; name: string },
     input: TeamConfirmPaymentDto,
@@ -175,7 +176,10 @@ export class TeamOrderPaymentService {
       where: { id: order.id },
       data: {
         payment_status: payment_status.SUCCESS,
-        payment_method: input.method,
+        payment_method:
+          order.payment_method === payment_method.CASH
+            ? payment_method.CASH
+            : input.method,
         order_status: orderStatusAfterPayment(order.order_status),
         paid_at: now,
       },

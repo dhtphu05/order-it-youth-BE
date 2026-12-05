@@ -26,6 +26,7 @@ const orderIdentity = {
   full_name: true,
   created_at: true,
   payment_status: true,
+  payment_method: true,
   seller_user_id: true,
   seller_name_snapshot: true,
   seller_team_name_snapshot: true,
@@ -41,10 +42,16 @@ const orderIdentity = {
 } satisfies Prisma.ordersSelect;
 type OrderIdentity = Prisma.ordersGetPayload<{ select: typeof orderIdentity }>;
 type BatchRow = Prisma.warehouse_batch_ordersGetPayload<{
-  include: { order: { select: { order_status: true; payment_status: true } } };
+  include: {
+    order: {
+      select: { order_status: true; payment_status: true; payment_method: true };
+    };
+  };
 }>;
 const orderStatus = {
-  order: { select: { order_status: true, payment_status: true } },
+  order: {
+    select: { order_status: true, payment_status: true, payment_method: true },
+  },
 } satisfies Prisma.warehouse_batch_ordersInclude;
 
 function orderSnapshot(order: OrderIdentity) {
@@ -106,6 +113,7 @@ export class WarehouseService {
         id: order.id,
         created_at: order.created_at.toISOString(),
         ...orderSnapshot(order),
+        paymentMethod: order.payment_method,
       })),
       total,
       page,
@@ -182,6 +190,7 @@ export class WarehouseService {
       recipient_id: row.recipient_id,
       recipient_name: row.recipient_name,
       payment_status: row.order?.payment_status ?? row.payment_status,
+      paymentMethod: row.order?.payment_method ?? null,
       status: row.status,
       handed_over_at: row.handed_over_at?.toISOString() ?? null,
       handed_over_by: row.handed_over_by,

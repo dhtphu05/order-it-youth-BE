@@ -225,6 +225,7 @@ export class TeamWarehouseReadService {
           code: true,
           full_name: true,
           payment_status: true,
+          payment_method: true,
           ...warehouseVolunteerSelection,
           warehouse_batch_order: { select: { id: true } },
         },
@@ -240,6 +241,7 @@ export class TeamWarehouseReadService {
         customerName: order.full_name,
         volunteerName: warehouseVolunteerIdentity(order).name,
         paymentStatus: order.payment_status,
+        paymentMethod: order.payment_method,
         legacy: order.warehouse_batch_order !== null,
       })),
     };

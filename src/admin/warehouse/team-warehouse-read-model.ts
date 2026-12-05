@@ -31,6 +31,7 @@ export const linkedOrder = {
   full_name: true,
   order_status: true,
   payment_status: true,
+  payment_method: true,
   stock_restored_at: true,
   grand_total_vnd: true,
   updated_at: true,
@@ -223,6 +224,7 @@ function paymentSource(order: LinkedOrder | null) {
 function commonOrderView(order: LinkedOrder | null, phase: WarehousePhase) {
   return {
     amountVnd: order?.grand_total_vnd ?? null,
+    paymentMethod: order?.payment_method ?? null,
     paymentSource: paymentSource(order),
     phase,
     updatedAt: order?.updated_at.toISOString() ?? null,
