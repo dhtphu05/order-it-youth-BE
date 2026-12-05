@@ -55,6 +55,7 @@ describe('ProductsService public product images', () => {
           id: 'product-notebook',
           name: 'Sổ tay gây quỹ',
           image_url: expectedUrl,
+          image_urls: [],
           description: 'Khổ A5',
           is_donation_item: false,
           variants: [
