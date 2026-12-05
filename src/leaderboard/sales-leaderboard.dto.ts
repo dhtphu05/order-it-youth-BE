@@ -24,7 +24,8 @@ export class SalesLeaderboardQueryDto {
   @ApiPropertyOptional({
     type: String,
     format: 'uuid',
-    description: 'Filter by the team recorded on the order.',
+    description:
+      'ADMIN may filter any team. STAFF must select one eligible own team; defaults to its first team by code.',
   })
   @IsOptional()
   @IsUUID()
@@ -168,7 +169,35 @@ export class SalesLeaderboardTeamDto {
   volunteerCount: number;
 }
 
+export class SalesLeaderboardScopeDto {
+  @ApiProperty({ enum: ['campaign', 'team'] })
+  kind: 'campaign' | 'team';
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  teamId: string | null;
+}
+
+export class SalesLeaderboardAvailableTeamDto {
+  @ApiProperty({ type: String, format: 'uuid' })
+  id: string;
+
+  @ApiProperty()
+  code: string;
+
+  @ApiProperty()
+  name: string;
+
+  @ApiProperty()
+  isActive: boolean;
+}
+
 export class SalesLeaderboardResponseDto {
+  @ApiProperty({ type: () => SalesLeaderboardScopeDto })
+  scope: SalesLeaderboardScopeDto;
+
+  @ApiProperty({ type: () => [SalesLeaderboardAvailableTeamDto] })
+  availableTeams: SalesLeaderboardAvailableTeamDto[];
+
   @ApiProperty({ type: () => SalesLeaderboardPeriodDto })
   period: SalesLeaderboardPeriodDto;
 

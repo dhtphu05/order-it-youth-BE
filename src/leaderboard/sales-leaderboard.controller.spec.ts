@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   INestApplication,
+  ForbiddenException,
   NotFoundException,
   ValidationPipe,
 } from '@nestjs/common';
@@ -14,6 +15,7 @@ import { SalesLeaderboardService } from './sales-leaderboard.service';
 
 const userId = '11111111-1111-4111-8111-111111111111';
 const teamId = '22222222-2222-4222-8222-222222222222';
+const otherTeamId = '33333333-3333-4333-8333-333333333333';
 const TEST_JWT_SECRET = 'sales-leaderboard-http-test-secret';
 const authorization = (role = 'STAFF', subject = userId) => {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256' })).toString(
@@ -32,9 +34,25 @@ const authorization = (role = 'STAFF', subject = userId) => {
   return `Bearer ${header}.${payload}.${signature}`;
 };
 
-const responseBody = () => ({
+const responseBody = (role: string = 'STAFF', selectedTeamId = teamId) => ({
+  scope: {
+    kind: role === 'ADMIN' ? 'campaign' : 'team',
+    teamId: role === 'ADMIN' ? null : selectedTeamId,
+  },
+  availableTeams: (role === 'ADMIN'
+    ? [teamId, otherTeamId]
+    : [selectedTeamId]
+  ).map((id) => ({
+    id,
+    code: id === teamId ? 'TEAM-1' : 'TEAM-2',
+    name: id === teamId ? 'Đội Một' : 'Đội Hai',
+    isActive: true,
+  })),
   period: { from: null, to: null, dateBasis: 'created_at' },
-  filters: { teamId: null, includeDemo: true },
+  filters: {
+    teamId: role === 'ADMIN' ? null : selectedTeamId,
+    includeDemo: true,
+  },
   summary: {
     revenueVnd: 30000,
     paidOrders: 1,
@@ -56,9 +74,9 @@ const responseBody = () => ({
       demoPaidOrders: 0,
       teams: [
         {
-          id: teamId,
-          code: 'TEAM-1',
-          name: 'Đội Một',
+          id: selectedTeamId,
+          code: selectedTeamId === teamId ? 'TEAM-1' : 'TEAM-2',
+          name: selectedTeamId === teamId ? 'Đội Một' : 'Đội Hai',
           isActive: true,
           isCurrentMember: false,
           revenueVnd: 30000,
@@ -69,9 +87,9 @@ const responseBody = () => ({
   ],
   teams: [
     {
-      id: teamId,
-      code: 'TEAM-1',
-      name: 'Đội Một',
+      id: selectedTeamId,
+      code: selectedTeamId === teamId ? 'TEAM-1' : 'TEAM-2',
+      name: selectedTeamId === teamId ? 'Đội Một' : 'Đội Hai',
       isActive: true,
       rank: 1,
       revenueVnd: 30000,
@@ -86,8 +104,8 @@ describe('Sales leaderboard HTTP boundary', () => {
   let app: INestApplication;
   let previousSecret: string | undefined;
   const service = { getSalesLeaderboard: jest.fn() };
-  // There is deliberately no team-membership delegate: the shared leaderboard
-  // permits STAFF globally, including a seller who has left a team.
+  // Only live identity is loaded at the guard boundary. Team authorization
+  // and response scoping are delegated to the service in its SQL snapshot.
   const prisma = { users: { findUnique: jest.fn() } };
 
   beforeAll(async () => {
@@ -165,6 +183,8 @@ describe('Sales leaderboard HTTP boundary', () => {
       document.components?.schemas?.SalesLeaderboardResponseDto,
     ).toMatchObject({
       properties: {
+        scope: expect.any(Object),
+        availableTeams: expect.any(Object),
         period: expect.any(Object),
         filters: expect.any(Object),
         summary: expect.any(Object),
@@ -196,13 +216,14 @@ describe('Sales leaderboard HTTP boundary', () => {
   });
 
   it.each(['ADMIN', 'STAFF'])(
-    'allows live %s accounts without team membership and disables response caching',
+    'forwards live %s access and returns the service-enforced scope without caching',
     async (role) => {
       prisma.users.findUnique.mockResolvedValue({
         id: userId,
         full_name: 'Người dùng',
         role,
       });
+      service.getSalesLeaderboard.mockResolvedValueOnce(responseBody(role));
       const response = await request(app.getHttpServer())
         .get('/api/leaderboard/sales')
         .set('Authorization', authorization(role))
@@ -210,8 +231,12 @@ describe('Sales leaderboard HTTP boundary', () => {
       expect(response.headers['cache-control']).toBe('private, no-store');
       expect(service.getSalesLeaderboard).toHaveBeenCalledWith(
         expect.objectContaining({ includeDemo: true }),
+        { id: userId, role },
       );
-      expect(response.body).toEqual(responseBody());
+      expect(response.body).toEqual(responseBody(role));
+      expect(response.body.scope.kind).toBe(
+        role === 'ADMIN' ? 'campaign' : 'team',
+      );
     },
   );
 
@@ -241,6 +266,88 @@ describe('Sales leaderboard HTTP boundary', () => {
     expect(service.getSalesLeaderboard).toHaveBeenCalledTimes(1);
   });
 
+  it('does not let token or query claims override the live STAFF identity', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/leaderboard/sales')
+      .query({ role: 'ADMIN', actorId: otherTeamId, userId: otherTeamId })
+      .set('Authorization', authorization('ADMIN'))
+      .expect(200);
+    expect(service.getSalesLeaderboard).toHaveBeenCalledWith(
+      expect.objectContaining({ includeDemo: true }),
+      { id: userId, role: 'STAFF' },
+    );
+    const [query] = service.getSalesLeaderboard.mock.calls[0];
+    expect(query).not.toHaveProperty('role');
+    expect(query).not.toHaveProperty('actorId');
+    expect(query).not.toHaveProperty('userId');
+    expect(response.body.scope).toEqual({ kind: 'team', teamId });
+    expect(response.body.availableTeams).toHaveLength(1);
+    expect(JSON.stringify(response.body)).not.toContain(otherTeamId);
+  });
+
+  it('propagates a foreign-team rejection without returning leaderboard or selector data', async () => {
+    service.getSalesLeaderboard.mockRejectedValueOnce(
+      new ForbiddenException('Không có quyền xem đội này.'),
+    );
+    const response = await request(app.getHttpServer())
+      .get('/api/leaderboard/sales')
+      .query({ teamId: otherTeamId })
+      .set('Authorization', authorization('ADMIN'))
+      .expect(403);
+    expect(service.getSalesLeaderboard).toHaveBeenCalledWith(
+      expect.objectContaining({ teamId: otherTeamId }),
+      { id: userId, role: 'STAFF' },
+    );
+    expect(response.body).not.toHaveProperty('volunteers');
+    expect(response.body).not.toHaveProperty('teams');
+    expect(response.body).not.toHaveProperty('availableTeams');
+  });
+
+  it('propagates a STAFF account with no eligible membership as 403', async () => {
+    service.getSalesLeaderboard.mockRejectedValueOnce(
+      new ForbiddenException('Không có đội được phép xem.'),
+    );
+    await request(app.getHttpServer())
+      .get('/api/leaderboard/sales')
+      .set('Authorization', authorization())
+      .expect(403);
+    expect(service.getSalesLeaderboard).toHaveBeenCalledWith(
+      expect.objectContaining({ includeDemo: true }),
+      { id: userId, role: 'STAFF' },
+    );
+  });
+
+  it('allows selecting one other owned team and returns only that selected team data', async () => {
+    const body = responseBody('STAFF', otherTeamId);
+    body.availableTeams = [
+      { id: teamId, code: 'TEAM-1', name: 'Đội Một', isActive: true },
+      { id: otherTeamId, code: 'TEAM-2', name: 'Đội Hai', isActive: true },
+    ];
+    service.getSalesLeaderboard.mockResolvedValueOnce(body);
+    const response = await request(app.getHttpServer())
+      .get('/api/leaderboard/sales')
+      .query({ teamId: otherTeamId })
+      .set('Authorization', authorization())
+      .expect(200);
+    expect(service.getSalesLeaderboard).toHaveBeenCalledWith(
+      expect.objectContaining({ teamId: otherTeamId }),
+      { id: userId, role: 'STAFF' },
+    );
+    expect(response.body.scope).toEqual({ kind: 'team', teamId: otherTeamId });
+    expect(response.body.teams.map((team: { id: string }) => team.id)).toEqual([
+      otherTeamId,
+    ]);
+    expect(response.body.availableTeams).toHaveLength(2);
+    for (const team of response.body.availableTeams) {
+      expect(Object.keys(team).sort()).toEqual([
+        'code',
+        'id',
+        'isActive',
+        'name',
+      ]);
+    }
+  });
+
   it('forwards valid ISO date bounds and UUID filters without coercing false to true', async () => {
     const query = {
       from: '2026-12-01T00:00:00+07:00',
@@ -255,6 +362,7 @@ describe('Sales leaderboard HTTP boundary', () => {
       .expect(200);
     expect(service.getSalesLeaderboard).toHaveBeenCalledWith(
       expect.objectContaining({ ...query, includeDemo: false }),
+      { id: userId, role: 'STAFF' },
     );
   });
 
@@ -265,6 +373,7 @@ describe('Sales leaderboard HTTP boundary', () => {
       .expect(200);
     expect(service.getSalesLeaderboard).toHaveBeenCalledWith(
       expect.objectContaining({ includeDemo: true }),
+      { id: userId, role: 'STAFF' },
     );
   });
 
@@ -293,6 +402,7 @@ describe('Sales leaderboard HTTP boundary', () => {
   it.each([
     [400, new BadRequestException('Ngày bắt đầu phải trước ngày kết thúc.')],
     [404, new NotFoundException('Không tìm thấy đội.')],
+    [403, new ForbiddenException('Không có quyền xem đội này.')],
   ] as const)(
     'propagates service errors with status %s',
     async (status, error) => {
@@ -323,5 +433,168 @@ describe('Sales leaderboard HTTP boundary', () => {
     }
     expect(serialized).not.toContain('private@example.test');
     expect(serialized).not.toContain('0901234567');
+  });
+});
+
+describe('Sales leaderboard HTTP authorization with real service and mocked SQL', () => {
+  let app: INestApplication;
+  let previousSecret: string | undefined;
+  const prisma = { users: { findUnique: jest.fn() }, $queryRaw: jest.fn() };
+  const ownTeam = {
+    id: teamId,
+    code: 'TEAM-1',
+    name: 'Đội riêng',
+    isActive: true,
+  };
+  const foreignTeam = {
+    id: otherTeamId,
+    code: 'TEAM-2',
+    name: 'Đội ngoài phạm vi',
+    isActive: true,
+  };
+  const snapshot = () => ({
+    actorExists: true,
+    teamExists: true,
+    effectiveTeamId: teamId as string | null,
+    availableTeams: [ownTeam],
+    teams: [ownTeam],
+    people: [
+      {
+        userId,
+        name: 'Thành viên đội riêng',
+        email: 'NEVER-RETURN-EMAIL',
+        phone: 'NEVER-RETURN-PHONE',
+      },
+    ],
+    memberships: [{ userId, teamId }],
+    currentMemberships: [{ userId, teamId }],
+    sales: [
+      {
+        userId,
+        teamId,
+        revenueVnd: '50000',
+        paidOrders: '2',
+        demoPaidOrders: '0',
+      },
+    ],
+  });
+
+  beforeAll(async () => {
+    previousSecret = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = TEST_JWT_SECRET;
+    const module = await Test.createTestingModule({
+      controllers: [SalesLeaderboardController],
+      providers: [
+        SalesLeaderboardService,
+        { provide: PrismaService, useValue: prisma },
+      ],
+    }).compile();
+    app = module.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, transform: true }),
+    );
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    if (previousSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousSecret;
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prisma.users.findUnique.mockResolvedValue({
+      id: userId,
+      full_name: 'Nhân viên',
+      role: 'STAFF',
+    });
+    prisma.$queryRaw.mockResolvedValue([snapshot()]);
+  });
+
+  it('returns only the effective own team for STAFF even if the token claims ADMIN', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/leaderboard/sales')
+      .set('Authorization', authorization('ADMIN'))
+      .expect(200);
+    expect(response.body.scope).toEqual({ kind: 'team', teamId });
+    expect(response.body.filters.teamId).toBe(teamId);
+    expect(response.body.summary.revenueVnd).toBe(50000);
+    expect(response.body.teams.map((team: { id: string }) => team.id)).toEqual([
+      teamId,
+    ]);
+    expect(response.body.availableTeams).toEqual([ownTeam]);
+    const serialized = JSON.stringify(response.body);
+    expect(serialized).not.toContain(foreignTeam.name);
+    expect(serialized).not.toContain(otherTeamId);
+    expect(serialized).not.toContain('NEVER-RETURN-EMAIL');
+    expect(serialized).not.toContain('NEVER-RETURN-PHONE');
+  });
+
+  it('rejects tampering with another team before serializing any leaderboard data', async () => {
+    prisma.$queryRaw.mockResolvedValue([
+      {
+        ...snapshot(),
+        effectiveTeamId: null,
+        people: [],
+        teams: [],
+        memberships: [],
+        currentMemberships: [],
+        sales: [],
+      },
+    ]);
+    const response = await request(app.getHttpServer())
+      .get('/api/leaderboard/sales')
+      .query({ teamId: otherTeamId })
+      .set('Authorization', authorization('ADMIN'))
+      .expect(403);
+    for (const field of ['summary', 'volunteers', 'teams', 'availableTeams'])
+      expect(response.body).not.toHaveProperty(field);
+  });
+
+  it('rejects STAFF without any eligible owned team', async () => {
+    prisma.$queryRaw.mockResolvedValue([
+      {
+        ...snapshot(),
+        effectiveTeamId: null,
+        availableTeams: [],
+        people: [],
+        teams: [],
+        memberships: [],
+        currentMemberships: [],
+        sales: [],
+      },
+    ]);
+    await request(app.getHttpServer())
+      .get('/api/leaderboard/sales')
+      .set('Authorization', authorization())
+      .expect(403);
+  });
+
+  it('allows a live ADMIN account to receive the global campaign scope', async () => {
+    prisma.users.findUnique.mockResolvedValue({
+      id: userId,
+      full_name: 'Quản trị',
+      role: 'ADMIN',
+    });
+    prisma.$queryRaw.mockResolvedValue([
+      {
+        ...snapshot(),
+        effectiveTeamId: null,
+        availableTeams: [ownTeam, foreignTeam],
+        teams: [ownTeam, foreignTeam],
+      },
+    ]);
+    const response = await request(app.getHttpServer())
+      .get('/api/leaderboard/sales')
+      .set('Authorization', authorization('STAFF'))
+      .expect(200);
+    expect(response.body.scope).toEqual({ kind: 'campaign', teamId: null });
+    expect(response.body.availableTeams).toEqual([ownTeam, foreignTeam]);
+    expect(response.body.teams.map((team: { id: string }) => team.id)).toEqual([
+      teamId,
+      otherTeamId,
+    ]);
   });
 });

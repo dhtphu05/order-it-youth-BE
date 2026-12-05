@@ -1,14 +1,18 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { isUUID } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { SalesLeaderboardQueryDto } from './sales-leaderboard.dto';
 
 type Team = { id: string; code: string; name: string; isActive: boolean };
+export type SalesLeaderboardAccess = { id: string; role: 'ADMIN' | 'STAFF' };
 type Metrics = {
   revenueVnd: number;
   paidOrders: number;
@@ -22,6 +26,9 @@ type RawSale = {
   demoPaidOrders: string;
 };
 type Snapshot = {
+  actorExists: boolean;
+  effectiveTeamId: string | null;
+  availableTeams: Team[];
   teamExists: boolean;
   people: { userId: string; name: string }[];
   teams: Team[];
@@ -75,7 +82,17 @@ function ranked<
 export class SalesLeaderboardService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getSalesLeaderboard(query: SalesLeaderboardQueryDto) {
+  async getSalesLeaderboard(
+    query: SalesLeaderboardQueryDto,
+    access: SalesLeaderboardAccess,
+  ) {
+    if (
+      !access ||
+      !isUUID(access.id) ||
+      !['ADMIN', 'STAFF'].includes(access.role)
+    ) {
+      throw new UnauthorizedException('Authentication required');
+    }
     const from = query.from ? new Date(query.from) : null;
     const to = query.to ? new Date(query.to) : null;
     if (
@@ -92,7 +109,23 @@ export class SalesLeaderboardService {
     // One SELECT gives roster, attribution and aggregates the same PostgreSQL snapshot.
     // Memberships never join orders: multiple memberships cannot multiply sales.
     const [snapshot] = await this.prisma.$queryRaw<Snapshot[]>`
-      WITH candidate_orders AS (
+      WITH actor AS (
+        SELECT u.id, u.role FROM users u
+        WHERE u.id = ${access.id}::uuid AND u.role = ${access.role}::user_role
+      ), authorized_teams AS (
+        SELECT t.id, t.code, t.name, t.is_active FROM teams t CROSS JOIN actor a
+        WHERE a.role = 'ADMIN' OR EXISTS (
+          SELECT 1 FROM team_members m WHERE m.team_id = t.id AND m.user_id = a.id
+            AND m.role IN ('STAFF', 'MANAGER')
+        )
+      ), requested_scope AS (
+        SELECT a.role, CASE WHEN a.role = 'ADMIN' THEN ${teamId}::uuid
+          ELSE COALESCE(${teamId}::uuid, (SELECT t.id FROM authorized_teams t ORDER BY t.code, t.id LIMIT 1)) END AS "teamId"
+        FROM actor a
+      ), permitted_scope AS (
+        SELECT s.* FROM requested_scope s
+        WHERE s.role = 'ADMIN' OR EXISTS (SELECT 1 FROM authorized_teams t WHERE t.id = s."teamId")
+      ), candidate_orders AS (
         SELECT COALESCE(o.seller_user_id, o.created_by_user_id) AS "userId",
           o.team_id AS "teamId", o.grand_total_vnd,
           (o.code LIKE 'DEMO-%' OR EXISTS (
@@ -100,9 +133,9 @@ export class SalesLeaderboardService {
               p.provider_payload->>'demo' = 'true' OR p.provider_payload->>'batch' LIKE 'DEMO-%'
             )
           )) AS "isDemo"
-        FROM orders o
+        FROM orders o CROSS JOIN permitted_scope s
         WHERE o.payment_status = 'SUCCESS' AND o.order_status <> 'CANCELLED'
-          AND (${teamId}::uuid IS NULL OR o.team_id = ${teamId}::uuid)
+          AND (s."teamId" IS NULL OR o.team_id = s."teamId")
           AND (${from}::timestamptz IS NULL OR o.created_at >= ${from}::timestamptz)
           AND (${to}::timestamptz IS NULL OR o.created_at <= ${to}::timestamptz)
       ), sales AS (
@@ -113,16 +146,21 @@ export class SalesLeaderboardService {
       ), roster AS (
         SELECT DISTINCT u.id AS "userId", t.id AS "teamId"
         FROM users u JOIN team_members m ON m.user_id = u.id JOIN teams t ON t.id = m.team_id
+          CROSS JOIN permitted_scope s
         WHERE u.role = 'STAFF' AND m.role IN ('STAFF', 'MANAGER')
-          AND (${teamId}::uuid IS NULL OR t.id = ${teamId}::uuid)
+          AND (s."teamId" IS NULL OR t.id = s."teamId")
       ), person_ids AS (
         SELECT "userId" FROM roster UNION SELECT "userId" FROM sales WHERE "userId" IS NOT NULL
       ), current_memberships AS (
         SELECT DISTINCT m.user_id AS "userId", m.team_id AS "teamId"
-        FROM team_members m JOIN person_ids p ON p."userId" = m.user_id
-        WHERE (${teamId}::uuid IS NULL OR m.team_id = ${teamId}::uuid)
+        FROM team_members m JOIN person_ids p ON p."userId" = m.user_id CROSS JOIN permitted_scope s
+        WHERE (s."teamId" IS NULL OR m.team_id = s."teamId")
       )
       SELECT
+        EXISTS (SELECT 1 FROM actor) AS "actorExists",
+        (SELECT s."teamId" FROM permitted_scope s) AS "effectiveTeamId",
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('id', t.id, 'code', t.code, 'name', t.name, 'isActive', t.is_active) ORDER BY t.code, t.id)
+          FROM authorized_teams t), '[]'::jsonb) AS "availableTeams",
         (${teamId}::uuid IS NULL OR EXISTS (SELECT 1 FROM teams WHERE id = ${teamId}::uuid)) AS "teamExists",
         COALESCE((SELECT jsonb_agg(jsonb_build_object('userId', u.id, 'name', u.full_name))
           FROM users u JOIN person_ids p ON p."userId" = u.id), '[]'::jsonb) AS people,
@@ -130,20 +168,55 @@ export class SalesLeaderboardService {
         COALESCE((SELECT jsonb_agg(to_jsonb(m)) FROM current_memberships m), '[]'::jsonb) AS "currentMemberships",
         COALESCE((SELECT jsonb_agg(to_jsonb(s)) FROM sales s), '[]'::jsonb) AS sales,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('id', t.id, 'code', t.code, 'name', t.name, 'isActive', t.is_active))
-          FROM teams t WHERE (${teamId}::uuid IS NULL OR t.id = ${teamId}::uuid)), '[]'::jsonb) AS teams
+          FROM teams t CROSS JOIN permitted_scope s WHERE (s."teamId" IS NULL OR t.id = s."teamId")), '[]'::jsonb) AS teams
     `;
     if (!snapshot)
       throw new InternalServerErrorException(
         'Không đọc được dữ liệu bảng xếp hạng.',
       );
+    if (!snapshot.actorExists)
+      throw new UnauthorizedException('ACCOUNT_NOT_FOUND');
+    const availableTeams = snapshot.availableTeams.map((team) => ({
+      id: team.id,
+      code: team.code,
+      name: team.name,
+      isActive: team.isActive,
+    }));
+    if (access.role === 'STAFF') {
+      if (!availableTeams.length)
+        throw new ForbiddenException({
+          error_code: 'NO_TEAM_MEMBERSHIP',
+          message: 'Bạn chưa thuộc đội nào để xem bảng xếp hạng.',
+        });
+      if (
+        !snapshot.effectiveTeamId ||
+        !availableTeams.some((team) => team.id === snapshot.effectiveTeamId) ||
+        (teamId !== null && !availableTeams.some((team) => team.id === teamId))
+      ) {
+        throw new ForbiddenException({
+          error_code: 'TEAM_ACCESS_DENIED',
+          message: 'Bạn chỉ được xem bảng xếp hạng của đội mình.',
+        });
+      }
+    }
     if (!snapshot.teamExists)
       throw new NotFoundException('Không tìm thấy đội.');
-    return this.buildResponse(
-      snapshot,
-      { from: from?.toISOString() ?? null, to: to?.toISOString() ?? null },
-      teamId,
-      includeDemo,
-    );
+    const effectiveTeamId =
+      access.role === 'ADMIN' ? teamId : snapshot.effectiveTeamId;
+    return {
+      ...this.buildResponse(
+        snapshot,
+        { from: from?.toISOString() ?? null, to: to?.toISOString() ?? null },
+        effectiveTeamId,
+        includeDemo,
+      ),
+      scope: {
+        kind:
+          effectiveTeamId === null ? ('campaign' as const) : ('team' as const),
+        teamId: effectiveTeamId,
+      },
+      availableTeams,
+    };
   }
 
   private buildResponse(
