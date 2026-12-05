@@ -1,5 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { OrderStatus, payment_status } from '@prisma/client';
+import {
+  fulfillment_type,
+  OrderStatus,
+  payment_method,
+  payment_status,
+} from '@prisma/client';
 
 export class PaymentIntentBankDto {
   @ApiProperty({ description: 'Mã ngân hàng nhận chuyển khoản' })
@@ -19,8 +24,14 @@ export class PaymentIntentResponseDto {
   @ApiProperty({ enum: payment_status })
   payment_status: payment_status;
 
+  @ApiProperty({ enum: payment_method })
+  payment_method: payment_method;
+
   @ApiProperty({ enum: OrderStatus })
   order_status: OrderStatus;
+
+  @ApiProperty({ enum: fulfillment_type })
+  fulfillment_type: fulfillment_type;
 
   @ApiProperty()
   is_public_sale: boolean;

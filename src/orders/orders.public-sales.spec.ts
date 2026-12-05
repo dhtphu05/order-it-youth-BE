@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { OrdersService } from './orders.service';
-import { Prisma } from '@prisma/client';
+import { payment_method, Prisma } from '@prisma/client';
 import * as orderCodes from './helpers/order-code.helper';
 import * as qrHelpers from './helpers/vietqr.helper';
 import {
@@ -508,6 +508,25 @@ describe('short public order code collisions', () => {
     expect(code).toHaveBeenCalledTimes(5);
     expect(store.prisma.$transaction).toHaveBeenCalledTimes(5);
     expect(store.state()).toEqual({ stock: 10, key: null, orders: [] });
+  });
+
+  it('creates and replays a cash delivery without reserving stock a second time', async () => {
+    jest.spyOn(orderCodes, 'generateOrderCode').mockReturnValue('WXYZ78');
+    const store = storage();
+    const cashRequest = { ...dto, payment_method: payment_method.CASH };
+    const result = await store.service.checkout(cashRequest, context);
+    const replay = await store.service.checkout(cashRequest, context);
+
+    expect(replay.code).toBe(result.code);
+    expect(store.state().orders).toHaveLength(1);
+    expect(store.state().orders[0]).toMatchObject({
+      payment_method: 'CASH',
+      fulfillment_type: 'DELIVERY',
+      address: null,
+      payment_status: 'PENDING',
+    });
+    expect(store.state().stock).toBe(8);
+    expect(store.tx.product_variants.updateMany).toHaveBeenCalledTimes(1);
   });
 
   it('returns the already committed idempotent order instead of retrying another code', async () => {

@@ -1,9 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
+import { payment_method } from '@prisma/client';
 import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsIn,
   IsOptional,
   IsString,
   IsUUID,
@@ -63,6 +65,14 @@ export class PublicSaleDto {
   @IsString()
   @Matches(/^\+?\d{8,15}$/, { message: 'Số điện thoại không hợp lệ.' })
   customer_phone?: string;
+
+  @ApiPropertyOptional({
+    enum: [payment_method.CASH, payment_method.VIETQR],
+    default: payment_method.VIETQR,
+  })
+  @IsOptional()
+  @IsIn([payment_method.CASH, payment_method.VIETQR])
+  payment_method?: typeof payment_method.CASH | typeof payment_method.VIETQR;
 
   @ApiProperty({ minLength: 5, maxLength: 5, writeOnly: true })
   @Transform(({ value }: { value: unknown }) =>

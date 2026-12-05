@@ -152,7 +152,7 @@ describe('Checkout creator responsibility', () => {
     );
   });
 
-  it('uses the trusted public-sale seller for pickup responsibility and retains attribution', async () => {
+  it('uses the trusted public-sale seller for delivery responsibility and retains attribution', async () => {
     const { checkout, tx } = fixture();
     await checkout({ ...request(), idem_scope: 'public-sale' }, seller, {
       userId: 'unrelated-jwt-user',
@@ -160,7 +160,7 @@ describe('Checkout creator responsibility', () => {
     expect(tx.orders.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          fulfillment_type: 'PICKUP_SCHOOL',
+          fulfillment_type: 'DELIVERY',
           created_by_user_id: creator.id,
           seller_user_id: creator.id,
           shipment: {

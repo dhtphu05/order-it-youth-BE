@@ -17,6 +17,7 @@ export class PublicSalesService {
     const seller = await this.credentials.resolve(dto.seller_code);
     const name = normalizeCustomerName(dto.customer_name);
     const phone = dto.customer_phone;
+    const paymentMethod = dto.payment_method ?? payment_method.VIETQR;
     const canonicalItems = dto.items
       .map((item) => ({
         variant_id: item.variant_id ?? null,
@@ -35,6 +36,10 @@ export class PublicSalesService {
           customer_name: name,
           ...(phone && { customer_phone: phone }),
           items: canonicalItems,
+          // Default transfers must retain the pre-existing idempotency fingerprint.
+          ...(paymentMethod === payment_method.CASH && {
+            payment_method: payment_method.CASH,
+          }),
         }),
       )
       .digest('hex');
@@ -45,8 +50,8 @@ export class PublicSalesService {
         items: dto.items,
         idem_scope: 'public-sale',
         idem_key: dto.idem_key,
-        payment_method: payment_method.VIETQR,
-        fulfillment_type: fulfillment_type.PICKUP_SCHOOL,
+        payment_method: paymentMethod,
+        fulfillment_type: fulfillment_type.DELIVERY,
       },
       { ...seller, requestHash },
     );

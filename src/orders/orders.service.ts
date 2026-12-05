@@ -327,8 +327,9 @@ export class OrdersService {
       computedItems.length === 1
         ? computedItems[0].title
         : `${computedItems[0].title} + ${computedItems.length - 1} mục`;
-    const fulfillmentType =
-      dto.fulfillment_type ?? fulfillment_type.PICKUP_SCHOOL;
+    const fulfillmentType = publicSale
+      ? fulfillment_type.DELIVERY
+      : dto.fulfillment_type ?? fulfillment_type.PICKUP_SCHOOL;
     const paymentMethod = dto.payment_method ?? payment_method.VIETQR;
     const orderCode = publicSale
       ? generateOrderCode('', 6)
@@ -392,7 +393,7 @@ export class OrdersService {
               full_name: dto.full_name || 'Khách vãng lai',
               phone: dto.phone || '0000000000',
               email: dto.email || 'guest@example.com',
-              address: dto.address || 'Mua tại quầy',
+              address: dto.address || (publicSale ? null : 'Mua tại quầy'),
               note: dto.note,
               grand_total_vnd: subtotal,
               payment_method: paymentMethod,
@@ -631,7 +632,9 @@ export class OrdersService {
     return {
       order_code: order.code,
       payment_status: order.payment_status,
+      payment_method: order.payment_method,
       order_status: order.order_status,
+      fulfillment_type: order.fulfillment_type,
       is_public_sale: order.seller_name_snapshot != null,
       amount_vnd: order.grand_total_vnd,
       transfer_content: transferContent,
