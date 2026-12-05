@@ -13,6 +13,7 @@ describe('pending volunteer-sale cancellation', () => {
     const tx = {
       orders: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        update: jest.fn().mockResolvedValue({}),
         findUnique: jest
           .fn()
           .mockResolvedValue({ ...order, order_status: 'CANCELLED' }),
@@ -27,6 +28,7 @@ describe('pending volunteer-sale cancellation', () => {
           },
         ]),
       },
+      warehouse_batch_orders: { findUnique: jest.fn().mockResolvedValue(null) },
       product_variants: { update: jest.fn().mockResolvedValue({}) },
       audit_logs: { create: jest.fn().mockResolvedValue({}) },
     };
@@ -54,6 +56,78 @@ describe('pending volunteer-sale cancellation', () => {
       where: { id: 'variant-b' },
       data: { stock: { increment: 6 } },
     });
+    expect(tx.orders.update).toHaveBeenCalledWith({
+      where: { id: order.id },
+      data: { stock_restored_at: expect.any(Date) },
+    });
+  });
+
+  it('cancels a handed-over sale without returning its stock, including on retry', async () => {
+    const order = {
+      id: 'warehouse-order-id',
+      code: 'XTN27-WH',
+      order_status: 'CREATED',
+      payment_status: 'PENDING',
+      seller_name_snapshot: 'TNV A',
+      stock_restored_at: null,
+    };
+    const cancelledOrder = { ...order, order_status: 'CANCELLED' };
+    const tx = {
+      orders: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        update: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue(cancelledOrder),
+      },
+      warehouse_batch_orders: {
+        findUnique: jest.fn().mockResolvedValue({ status: 'HANDED_OVER' }),
+      },
+      order_items: { findMany: jest.fn() },
+      product_variants: { update: jest.fn() },
+      audit_logs: { create: jest.fn() },
+    };
+    const prisma = {
+      orders: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValueOnce(order)
+          .mockResolvedValue(cancelledOrder),
+      },
+      $transaction: jest.fn(async (work) => work(tx)),
+    };
+    const service = new AdminOrdersService(prisma as any, {} as any);
+
+    await expect(
+      service.cancel(order.code, { reason: 'Khách hủy' }),
+    ).resolves.toEqual(cancelledOrder);
+    await expect(
+      service.cancel(order.code, { reason: 'Khách hủy' }),
+    ).resolves.toEqual(cancelledOrder);
+
+    expect(tx.orders.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.orders.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          order_status: 'CANCELLED',
+          cancelled_at: expect.any(Date),
+          cancelled_reason: 'Khách hủy',
+        },
+      }),
+    );
+    expect(tx.orders.update).not.toHaveBeenCalled();
+    expect(tx.product_variants.update).not.toHaveBeenCalled();
+    expect(tx.audit_logs.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          details: {
+            code: order.code,
+            reason: 'Khách hủy',
+            warehouse_handed_over: true,
+            restored_variants: {},
+          },
+        }),
+      }),
+    );
+    expect(tx.audit_logs.create).toHaveBeenCalledTimes(1);
   });
 
   it('does not restore inventory if payment confirmation wins the race', async () => {
@@ -66,7 +140,14 @@ describe('pending volunteer-sale cancellation', () => {
       stock_restored_at: null,
     };
     const tx = {
-      orders: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      orders: {
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        findUnique: jest.fn().mockResolvedValue({
+          ...order,
+          order_status: 'PAID',
+          payment_status: 'SUCCESS',
+        }),
+      },
       product_variants: { update: jest.fn() },
     };
     const prisma = {

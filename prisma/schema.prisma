@@ -43,6 +43,12 @@ enum shipment_status {
   FAILED
 }
 
+enum warehouse_handover_status {
+  WAITING
+  NEEDS_STOCK
+  HANDED_OVER
+}
+
 enum combo_pricing_type {
   FIXED_PRICE
   SUM_COMPONENTS
@@ -349,6 +355,7 @@ model orders {
   order_coupons order_coupons[]
   payments      payments[]
   shipment      shipments? // Quan hệ 1-1
+  warehouse_batch_order warehouse_batch_orders?
 
   @@index([code], map: "idx_orders_code")
   @@index([payment_status], map: "idx_orders_payment_status")
@@ -429,6 +436,37 @@ model shipments {
   order orders @relation(fields: [order_id], references: [id], onDelete: Cascade)
 
   @@index([status], map: "idx_shipments_status")
+}
+
+model warehouse_batches {
+  id                 String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name               String                   @db.VarChar(120)
+  created_at         DateTime                 @default(now()) @db.Timestamptz
+  created_by_user_id String                   @db.Uuid
+  orders             warehouse_batch_orders[]
+
+  @@index([created_at], map: "idx_warehouse_batches_created_at")
+}
+
+model warehouse_batch_orders {
+  id                     String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  batch_id               String                    @db.Uuid
+  order_id               String?                   @unique @db.Uuid
+  code                   String                    @db.VarChar(40)
+  customer_name          String                    @db.VarChar(120)
+  team_name              String?                   @db.VarChar(120)
+  recipient_id           String?                   @db.Uuid
+  recipient_name         String?                   @db.VarChar(120)
+  payment_status         payment_status
+  items                  Json                      @db.JsonB
+  status                 warehouse_handover_status @default(WAITING)
+  handed_over_at         DateTime?                 @db.Timestamptz
+  handed_over_by_user_id String?                   @db.Uuid
+  handed_over_by         String?                   @db.VarChar(120)
+  batch                  warehouse_batches        @relation(fields: [batch_id], references: [id], onDelete: Cascade)
+  order                  orders?                  @relation(fields: [order_id], references: [id], onDelete: SetNull)
+
+  @@index([batch_id], map: "idx_warehouse_batch_orders_batch_id")
 }
 
 model stock_movements {

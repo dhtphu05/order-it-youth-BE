@@ -9,6 +9,7 @@ import { BankTransactionsModule } from './bank-transactions/bank-transactions.mo
 import { AdminProductsModule } from './admin/products/admin-products.module';
 import { AdminCombosModule } from './admin/combos/admin-combos.module';
 import { AdminOrdersModule } from './admin/orders/admin-orders.module';
+import { WarehouseModule } from './admin/warehouse/warehouse.module';
 import { AdminTeamsModule } from './admin/teams/admin-teams.module';
 import { AdminUsersModule } from './admin/users/admin-users.module';
 import { AdminStatisticsModule } from './admin/statistics/admin-statistics.module';
@@ -33,6 +34,7 @@ import { SalesLeaderboardModule } from './leaderboard/sales-leaderboard.module';
     AdminCombosModule,
     AdminStatisticsModule,
     AdminOrdersModule,
+    WarehouseModule,
     AdminTeamsModule,
     AdminUsersModule,
     AdminUsersModule,

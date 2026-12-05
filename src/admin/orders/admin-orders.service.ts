@@ -9,6 +9,7 @@ import {
   Prisma,
   fulfillment_type,
   payment_status,
+  warehouse_handover_status,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OrdersService } from '../../orders/orders.service';
@@ -347,18 +348,18 @@ export class AdminOrdersService {
 
   async cancel(code: string, dto: AdminCancelOrderDto) {
     const order = await this.loadOrder(code);
+    const pendingPublicSale =
+      order.seller_name_snapshot != null &&
+      order.payment_status === payment_status.PENDING;
 
     if (
       order.order_status === OrderStatus.CANCELLED &&
-      order.stock_restored_at
+      (order.stock_restored_at || pendingPublicSale)
     ) {
       return this.getByCode(code);
     }
 
-    if (
-      order.seller_name_snapshot != null &&
-      order.payment_status === payment_status.PENDING
-    ) {
+    if (pendingPublicSale) {
       return this.cancelPendingPublicSale(order, dto);
     }
 
@@ -422,51 +423,35 @@ export class AdminOrdersService {
           order_status: OrderStatus.CANCELLED,
           cancelled_at: now,
           cancelled_reason: dto.reason,
-          stock_restored_at: now,
         },
       });
       if (changed.count !== 1) {
+        const current = await tx.orders.findUnique({
+          where: { id: order.id },
+          include: this.orderInclude(),
+        });
+        if (
+          current?.order_status === OrderStatus.CANCELLED &&
+          current.seller_name_snapshot != null &&
+          current.payment_status === payment_status.PENDING
+        ) {
+          return current;
+        }
         throw new ConflictException({
           error_code: 'INVALID_STATUS_TRANSITION',
           message: 'Đơn hàng đã thay đổi. Vui lòng tải lại trước khi hủy.',
         });
       }
-      const items = await tx.order_items.findMany({
+      // Bàn giao kho cũng khóa đơn, nên trạng thái được đọc sau khi giữ khóa.
+      const warehouseRow = await tx.warehouse_batch_orders.findUnique({
         where: { order_id: order.id },
+        select: { status: true },
       });
-      const quantities = new Map<string, number>();
-      for (const item of items) {
-        if (item.variant_id)
-          quantities.set(
-            item.variant_id,
-            (quantities.get(item.variant_id) ?? 0) + item.quantity,
-          );
-        else if (Array.isArray(item.component_snapshot)) {
-          for (const component of item.component_snapshot) {
-            const part = component as {
-              variant_id?: string;
-              quantity?: number;
-            };
-            if (
-              part.variant_id &&
-              Number.isInteger(part.quantity) &&
-              part.quantity! > 0
-            ) {
-              quantities.set(
-                part.variant_id,
-                (quantities.get(part.variant_id) ?? 0) +
-                  part.quantity! * item.quantity,
-              );
-            }
-          }
-        }
-      }
-      for (const [id, quantity] of quantities) {
-        await tx.product_variants.update({
-          where: { id },
-          data: { stock: { increment: quantity } },
-        });
-      }
+      const warehouseHandedOver =
+        warehouseRow?.status === warehouse_handover_status.HANDED_OVER;
+      const restoredVariants = warehouseHandedOver
+        ? {}
+        : await this.restorePublicSaleStock(tx, order.id, now);
       await tx.audit_logs.create({
         data: {
           actor_user_id: null,
@@ -476,7 +461,8 @@ export class AdminOrdersService {
           details: {
             code: order.code,
             reason: dto.reason,
-            restored_variants: Object.fromEntries(quantities),
+            warehouse_handed_over: warehouseHandedOver,
+            restored_variants: restoredVariants,
           },
         },
       });
@@ -485,6 +471,53 @@ export class AdminOrdersService {
         include: this.orderInclude(),
       });
     });
+  }
+
+  private async restorePublicSaleStock(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    restoredAt: Date,
+  ) {
+    const items = await tx.order_items.findMany({ where: { order_id: orderId } });
+    const quantities = new Map<string, number>();
+    for (const item of items) {
+      if (item.variant_id) {
+        quantities.set(
+          item.variant_id,
+          (quantities.get(item.variant_id) ?? 0) + item.quantity,
+        );
+      } else if (Array.isArray(item.component_snapshot)) {
+        for (const component of item.component_snapshot) {
+          if (!component || typeof component !== 'object') continue;
+          const part = component as { variant_id?: unknown; quantity?: unknown };
+          if (
+            typeof part.variant_id === 'string' &&
+            typeof part.quantity === 'number' &&
+            Number.isInteger(part.quantity) &&
+            part.quantity > 0
+          ) {
+            quantities.set(
+              part.variant_id,
+              (quantities.get(part.variant_id) ?? 0) +
+                part.quantity * item.quantity,
+            );
+          }
+        }
+      }
+    }
+    for (const [id, quantity] of quantities) {
+      await tx.product_variants.update({
+        where: { id },
+        data: { stock: { increment: quantity } },
+      });
+    }
+    if (quantities.size > 0) {
+      await tx.orders.update({
+        where: { id: orderId },
+        data: { stock_restored_at: restoredAt },
+      });
+    }
+    return Object.fromEntries(quantities);
   }
 
   private async loadOrder(code: string) {
