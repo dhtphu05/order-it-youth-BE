@@ -7,7 +7,25 @@ import {
 import { paidRefusalPrefix } from './team-warehouse-stock';
 import type { WarehousePhase } from './team-warehouse-dto';
 
+export const warehouseVolunteerSelection = {
+  seller_user_id: true,
+  seller_name_snapshot: true,
+  seller: { select: { full_name: true } },
+  shipment: {
+    select: {
+      assigned_user_id: true,
+      assigned_name: true,
+      assigned_user: { select: { full_name: true, role: true } },
+    },
+  },
+} satisfies Prisma.ordersSelect;
+
+type WarehouseVolunteerOrder = Prisma.ordersGetPayload<{
+  select: typeof warehouseVolunteerSelection;
+}>;
+
 export const linkedOrder = {
+  ...warehouseVolunteerSelection,
   id: true,
   code: true,
   full_name: true,
@@ -15,15 +33,11 @@ export const linkedOrder = {
   payment_status: true,
   stock_restored_at: true,
   grand_total_vnd: true,
-  seller_user_id: true,
-  seller_name_snapshot: true,
   updated_at: true,
   fulfilled_at: true,
   delivery_failed_reason: true,
   cancelled_at: true,
   cancelled_reason: true,
-  seller: { select: { full_name: true } },
-  shipment: { select: { assigned_user_id: true, assigned_name: true } },
   payments: {
     where: { status: payment_status.SUCCESS },
     select: { provider_payload: true },
@@ -149,23 +163,48 @@ export function summarizeWarehouseBatch(
   };
 }
 
-function volunteerIdentity(
-  order: LinkedOrder | null,
-  row = null as SelectedWarehouseOrder | null,
+export function warehouseVolunteerIdentity(
+  order: WarehouseVolunteerOrder | null,
+  recipient?: Pick<SelectedWarehouseOrder, 'recipient_id' | 'recipient_name'>,
 ) {
-  return {
-    id:
-      order?.seller_user_id ??
-      order?.shipment?.assigned_user_id ??
-      row?.recipient_id ??
-      null,
-    name:
-      order?.seller_name_snapshot ??
-      order?.seller?.full_name ??
-      order?.shipment?.assigned_name ??
-      row?.recipient_name ??
-      null,
+  const snapshot = {
+    id: recipient?.recipient_id ?? null,
+    name: recipient?.recipient_name?.trim() || null,
   };
+  const shipment = order?.shipment;
+  const adminAssignee = shipment?.assigned_user?.role === 'ADMIN';
+  const assignedId = adminAssignee
+    ? null
+    : (shipment?.assigned_user_id ?? null);
+  const assignedName = adminAssignee
+    ? null
+    : shipment?.assigned_name?.trim() ||
+      shipment?.assigned_user?.full_name.trim();
+  const sellerId = order?.seller_user_id ?? null;
+  const sellerName =
+    order?.seller_name_snapshot?.trim() || order?.seller?.full_name.trim();
+
+  if (sellerId || sellerName) {
+    return {
+      id: sellerId,
+      name:
+        sellerName ||
+        (sellerId && sellerId === assignedId ? assignedName : null) ||
+        (sellerId && sellerId === snapshot.id ? snapshot.name : null),
+    };
+  }
+  if (assignedId || assignedName) {
+    return {
+      id: assignedId,
+      name:
+        assignedName ||
+        (assignedId && assignedId === snapshot.id ? snapshot.name : null),
+    };
+  }
+  if (adminAssignee && snapshot.id === shipment?.assigned_user_id) {
+    return { id: null, name: null };
+  }
+  return snapshot;
 }
 
 function paymentSource(order: LinkedOrder | null) {
@@ -212,7 +251,7 @@ export function readWarehouseOrder(
 ) {
   const { order } = row;
   const phase = warehouseOrderPhase(row);
-  const suggested = volunteerIdentity(order, row);
+  const suggested = warehouseVolunteerIdentity(order, row);
   const items: WarehouseItem[] = row.lines.map((line) => ({
     variantId: line.variant_id,
     name: line.name,
@@ -283,7 +322,7 @@ export function readUnbatchedOrder(
       : order.order_status === OrderStatus.FULFILLED
         ? 'DELIVERED'
         : 'NOT_BATCHED';
-  const suggested = volunteerIdentity(order);
+  const suggested = warehouseVolunteerIdentity(order);
   return {
     ...commonOrderView(order, phase),
     id: order.id,

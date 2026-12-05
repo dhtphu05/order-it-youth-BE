@@ -11,6 +11,7 @@ import {
 import {
   aggregateWarehousePickList,
   warehouseOrderPhase,
+  warehouseVolunteerIdentity,
 } from './team-warehouse-read-model';
 
 const variantId = '70186822-3c1f-44be-a540-2a4ef145a3d5';
@@ -60,6 +61,55 @@ describe('team warehouse read model', () => {
         bombed_at: new Date(),
       }),
     ).toBe('CANCELLED');
+  });
+
+  it('uses the assigned member’s profile when an older shipment has only a user id', () => {
+    const order = {
+      seller_user_id: null,
+      seller_name_snapshot: null,
+      seller: null,
+      shipment: {
+        assigned_user_id: 'assigned',
+        assigned_name: ' ',
+        assigned_user: { full_name: 'Trần Bình', role: 'STAFF' as const },
+      },
+    };
+    expect(warehouseVolunteerIdentity(order)).toEqual({
+      id: 'assigned',
+      name: 'Trần Bình',
+    });
+    expect(
+      warehouseVolunteerIdentity(
+        {
+          ...order,
+          shipment: {
+            ...order.shipment,
+            assigned_user: { full_name: 'Quản trị viên', role: 'ADMIN' },
+          },
+        },
+        { recipient_id: 'assigned', recipient_name: 'Quản trị viên' },
+      ),
+    ).toEqual({ id: null, name: null });
+    expect(
+      warehouseVolunteerIdentity({
+        ...order,
+        seller_user_id: 'seller',
+        seller_name_snapshot: '',
+        seller: { full_name: 'Nguyễn An' },
+      }),
+    ).toEqual({ id: 'seller', name: 'Nguyễn An' });
+    expect(
+      warehouseVolunteerIdentity({
+        ...order,
+        seller_user_id: 'seller',
+      }),
+    ).toEqual({ id: 'seller', name: null });
+    expect(
+      warehouseVolunteerIdentity(null, {
+        recipient_id: 'previous',
+        recipient_name: 'TNV cũ',
+      }),
+    ).toEqual({ id: 'previous', name: 'TNV cũ' });
   });
 
   it('subtracts reused quantities by SKU and ignores canceled rows', () => {

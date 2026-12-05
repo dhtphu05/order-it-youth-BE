@@ -29,6 +29,8 @@ import {
   warehouseBatchScope,
   warehouseBatchSummarySelection,
   warehouseOrderSelection,
+  warehouseVolunteerIdentity,
+  warehouseVolunteerSelection,
 } from './team-warehouse-read-model';
 import {
   heldUnits,
@@ -93,7 +95,9 @@ function searchOrders(q?: string): Prisma.ordersWhereInput {
       { code: match },
       { full_name: match },
       { seller_name_snapshot: match },
+      { seller: { full_name: match } },
       { shipment: { assigned_name: match } },
+      { shipment: { assigned_user: { full_name: match } } },
     ],
   };
 }
@@ -221,9 +225,7 @@ export class TeamWarehouseReadService {
           code: true,
           full_name: true,
           payment_status: true,
-          seller_name_snapshot: true,
-          seller: { select: { full_name: true } },
-          shipment: { select: { assigned_name: true } },
+          ...warehouseVolunteerSelection,
           warehouse_batch_order: { select: { id: true } },
         },
         orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
@@ -236,11 +238,7 @@ export class TeamWarehouseReadService {
         id: order.id,
         code: order.code,
         customerName: order.full_name,
-        volunteerName:
-          order.seller_name_snapshot ??
-          order.seller?.full_name ??
-          order.shipment?.assigned_name ??
-          null,
+        volunteerName: warehouseVolunteerIdentity(order).name,
         paymentStatus: order.payment_status,
         legacy: order.warehouse_batch_order !== null,
       })),
