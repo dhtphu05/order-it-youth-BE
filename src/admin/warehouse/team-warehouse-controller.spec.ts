@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { Server } from 'node:http';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -21,15 +23,17 @@ const prisma = {
   users: { findUnique: jest.fn() },
   team_members: { findFirst: jest.fn() },
   warehouse_batches: { findFirst: jest.fn() },
+  orders: { count: jest.fn(), findMany: jest.fn() },
 };
 const commands = {
   adminDispatch: jest.fn(),
+  create: jest.fn(),
   reportDeliveryFailure: jest.fn(),
   retryDelivery: jest.fn(),
 };
 
 describe('team warehouse HTTP boundaries', () => {
-  let app: INestApplication;
+  let app: INestApplication<Server>;
   let originalSecret: string | undefined;
   const authorization = `Bearer ${new JwtService({ secret: testSecret }).sign({ sub: subject, role: 'ADMIN' })}`;
 
@@ -44,12 +48,12 @@ describe('team warehouse HTTP boundaries', () => {
         { provide: TeamWarehouseCommands, useValue: commands },
       ],
     }).compile();
-    app = module.createNestApplication();
+    app = module.createNestApplication<INestApplication<Server>>();
     app.setGlobalPrefix('api');
     app.useGlobalPipes(
       new ValidationPipe({ whitelist: true, transform: true }),
     );
-    await app.init();
+    await app.listen(0, '127.0.0.1');
   });
 
   afterAll(async () => {
@@ -94,6 +98,80 @@ describe('team warehouse HTTP boundaries', () => {
       action: 'DISPATCH',
       orderIds: [orderId],
     });
+  });
+
+  it('validates candidate filters and returns volunteer options for the selected team', async () => {
+    prisma.users.findUnique.mockResolvedValue({ id: subject, role: 'ADMIN' });
+    prisma.orders.count.mockResolvedValue(0);
+    prisma.orders.findMany.mockResolvedValue([]);
+    const route = '/api/admin/warehouse/team-flow/candidates';
+    const get = (url: string, query: object = {}) =>
+      request(app.getHttpServer())
+        .get(url)
+        .set('Authorization', authorization)
+        .query({ teamId, ...query });
+
+    await get(route, { paymentStatus: 'REFUNDED' }).expect(400);
+    await get(route, { volunteerId: 'wrong-id' }).expect(400);
+    await get(route, { from: '2026-02-30T00:00:00Z' }).expect(400);
+    await get(route, { from: '2026-W48-1' }).expect(400);
+    await get(route, {
+      from: '2026-12-08T00:00:00Z',
+      to: '2026-12-07T00:00:00Z',
+    }).expect(400);
+    expect(prisma.orders.count).not.toHaveBeenCalled();
+    await get(route, {
+      paymentStatus: 'SUCCESS',
+      volunteerId: orderId,
+      from: '2026-12-07T00:00:00Z',
+    }).expect(200, { data: [], total: 0 });
+    await get(`${route}/volunteers`, { teamId: 'wrong-id' }).expect(400);
+    await get(`${route}/volunteers`).expect(200, { volunteers: [] });
+  });
+
+  it('accepts both bulk selection modes and rejects ambiguous or invalid payloads', async () => {
+    prisma.users.findUnique.mockResolvedValue({ id: subject, role: 'ADMIN' });
+    commands.create.mockResolvedValue({ id: batchId });
+    const post = (body: object) =>
+      request(app.getHttpServer())
+        .post('/api/admin/warehouse/team-flow/batches')
+        .set('Authorization', authorization)
+        .send({ name: 'Đợt lớn', teamId, leaderId: subject, ...body });
+    const selection = {
+      mode: 'ALL',
+      filters: { q: 'Đợt', paymentStatus: 'SUCCESS', volunteerId: subject },
+      excludedOrderIds: [orderId],
+      expectedCount: 201,
+      requestId: batchId,
+    };
+
+    await post({}).expect(400);
+    await post({ orderIds: null, selection }).expect(400);
+    await post({ orderIds: [orderId], selection }).expect(400);
+    await post({ selection: { ...selection, filters: null } }).expect(400);
+    await post({
+      selection: { ...selection, filters: { paymentStatus: 'FAILED' } },
+    }).expect(400);
+    await post({ selection: { ...selection, expectedCount: 0 } }).expect(400);
+    expect(commands.create).not.toHaveBeenCalled();
+
+    await post({ selection }).expect(201, { id: batchId });
+    expect(commands.create).toHaveBeenCalledWith(subject, {
+      name: 'Đợt lớn',
+      teamId,
+      leaderId: subject,
+      selection,
+    });
+
+    const orderIds = Array.from({ length: 201 }, () => randomUUID());
+    await post({ orderIds }).expect(201, { id: batchId });
+    const route = `/api/admin/warehouse/team-flow/batches/${batchId}/dispatch`;
+    commands.adminDispatch.mockResolvedValue({ ok: true });
+    await request(app.getHttpServer())
+      .post(route)
+      .set('Authorization', authorization)
+      .send({ orderIds, action: 'DISPATCH' })
+      .expect(200, { ok: true });
   });
 
   it('blocks anonymous users and stale admin claims from warehouse previews', async () => {

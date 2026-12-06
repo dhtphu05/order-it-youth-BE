@@ -12,7 +12,11 @@ import {
   warehouse_handover_status as Status,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { teamWarehouseCandidate } from './team-warehouse-command-create';
+import {
+  searchWarehouseOrders,
+  teamWarehouseCandidate,
+  warehouseCandidateWhere,
+} from './team-warehouse-command-create';
 import type { DeliveryHistoryDto } from './team-warehouse-delivery-history.dto';
 import type {
   AdminWarehouseBatchesQueryDto,
@@ -21,6 +25,7 @@ import type {
   TeamWarehouseOrdersQueryDto,
   TeamWarehouseSearchDto,
   TeamWarehouseStockOrdersQueryDto,
+  WarehouseCandidatesQueryDto,
   WarehousePhase,
 } from './team-warehouse-dto';
 import {
@@ -129,21 +134,6 @@ function batchWhere({ teamId, leaderId }: WarehouseStockScope) {
   } satisfies Prisma.warehouse_batchesWhereInput;
 }
 
-function searchOrders(q?: string): Prisma.ordersWhereInput {
-  if (!q) return {};
-  const match = { contains: q, mode: Prisma.QueryMode.insensitive };
-  return {
-    OR: [
-      { code: match },
-      { full_name: match },
-      { seller_name_snapshot: match },
-      { seller: { full_name: match } },
-      { shipment: { assigned_name: match } },
-      { shipment: { assigned_user: { full_name: match } } },
-    ],
-  };
-}
-
 function searchBatchOrders(
   q?: string,
 ): Prisma.warehouse_batch_ordersWhereInput {
@@ -155,7 +145,7 @@ function searchBatchOrders(
       { customer_name: match },
       { volunteer_name: match },
       { recipient_name: match },
-      { order: searchOrders(q) },
+      { order: searchWarehouseOrders(q) },
     ],
   };
 }
@@ -249,10 +239,27 @@ export class TeamWarehouseReadService {
     );
   }
 
-  async candidates(query: TeamWarehouseSearchDto) {
-    const where = {
-      AND: [teamWarehouseCandidate(query.teamId), searchOrders(query.q)],
-    } satisfies Prisma.ordersWhereInput;
+  async candidateVolunteers(teamId: string) {
+    const orders = await this.prisma.orders.findMany({
+      where: teamWarehouseCandidate(teamId),
+      select: warehouseVolunteerSelection,
+    });
+    const names = new Map<string, string>();
+    for (const order of orders) {
+      const { id, name } = warehouseVolunteerIdentity(order);
+      if (id && name && !names.has(id)) names.set(id, name);
+    }
+    const volunteers = Array.from(names, ([id, name]) => ({ id, name }));
+    volunteers.sort(
+      (first, second) =>
+        first.name.localeCompare(second.name, 'vi') ||
+        first.id.localeCompare(second.id),
+    );
+    return { volunteers };
+  }
+
+  async candidates(query: WarehouseCandidatesQueryDto) {
+    const where = warehouseCandidateWhere(query.teamId, query);
     const [total, data] = await Promise.all([
       this.prisma.orders.count({ where }),
       this.prisma.orders.findMany({
@@ -520,7 +527,7 @@ export class TeamWarehouseReadService {
       team_id: query.teamId,
       deleted_at: null,
       ...(query.paymentMethod && { payment_method: query.paymentMethod === 'CASH' ? 'CASH' : { in: ['VIETQR', 'MANUAL_TRANSFER'] } }),
-      AND: [visibility, searchOrders(query.q)],
+      AND: [visibility, searchWarehouseOrders(query.q)],
     };
     const [totals, rows] = await this.prisma.$transaction([
       this.prisma.orders.aggregate({ where, _count: true, _sum: { grand_total_vnd: true } }),

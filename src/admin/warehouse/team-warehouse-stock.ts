@@ -53,9 +53,13 @@ export function applyRecovery(
 }
 
 export async function lockWarehouseOrders(tx: Transaction, ids: string[]) {
-  const orderIds = Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`));
   await tx.$queryRaw`
-    SELECT id FROM orders WHERE id IN (${orderIds}) ORDER BY id FOR UPDATE
+    SELECT id
+    FROM orders
+    WHERE id IN (
+      SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)
+    )
+    ORDER BY id FOR UPDATE
   `;
 }
 

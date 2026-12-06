@@ -1,11 +1,17 @@
-import { ConflictException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import type {
+  WarehouseAllCandidatesDto,
+  WarehouseCandidateFiltersDto,
+} from './team-warehouse-dto';
 import {
   allocationForLine,
   auditWarehouse,
   lockMember,
   lockTeamStock,
   lockWarehouseOrders,
+  registerWarehouseRequest,
   releaseCentralStock,
 } from './team-warehouse-stock';
 import {
@@ -14,12 +20,23 @@ import {
   resolveVariantPickLines,
 } from './warehouse-pick-list';
 
-export type CreateTeamWarehouseBatch = {
+type WarehouseBatchInput = {
   name: string;
   teamId: string;
   leaderId: string;
-  orderIds: string[];
 };
+
+export type CreateTeamWarehouseBatch = WarehouseBatchInput & {
+  orderIds?: string[];
+  selection?: WarehouseAllCandidatesDto;
+};
+
+function selectionChanged() {
+  return new ConflictException({
+    error_code: 'WAREHOUSE_CANDIDATES_CHANGED',
+    message: 'Danh sách đơn đã thay đổi. Hãy tải lại và chọn đơn để chốt đợt.',
+  });
+}
 
 export function teamWarehouseCandidate(
   teamId: string | string[],
@@ -70,29 +87,141 @@ export function teamWarehouseCandidate(
   };
 }
 
+export function searchWarehouseOrders(q?: string): Prisma.ordersWhereInput {
+  if (!q) return {};
+  const match = { contains: q, mode: Prisma.QueryMode.insensitive };
+  return {
+    OR: [
+      { code: match },
+      { full_name: match },
+      { seller_name_snapshot: match },
+      { seller: { full_name: match } },
+      { shipment: { assigned_name: match } },
+      { shipment: { assigned_user: { full_name: match } } },
+    ],
+  };
+}
+
+export function warehouseCandidateWhere(
+  teamId: string,
+  { q, paymentStatus, volunteerId, from, to }: WarehouseCandidateFiltersDto,
+): Prisma.ordersWhereInput {
+  const start = from ? Date.parse(from) : undefined;
+  const end = to ? Date.parse(to) : undefined;
+  if (Number.isNaN(start) || Number.isNaN(end)) {
+    throw new BadRequestException('Ngày tạo đơn không hợp lệ.');
+  }
+  if (start !== undefined && end !== undefined && start > end) {
+    throw new BadRequestException(
+      'Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.',
+    );
+  }
+
+  const conditions = [teamWarehouseCandidate(teamId), searchWarehouseOrders(q)];
+  if (paymentStatus) conditions.push({ payment_status: paymentStatus });
+  if (start !== undefined || end !== undefined) {
+    conditions.push({
+      created_at: {
+        gte: start === undefined ? undefined : new Date(start),
+        // Include the whole final millisecond when PostgreSQL retains microseconds.
+        lt: end === undefined ? undefined : new Date(end + 1),
+      },
+    });
+  }
+  if (volunteerId) {
+    conditions.push({
+      OR: [
+        { seller_user_id: volunteerId },
+        {
+          seller_user_id: null,
+          OR: [{ seller_name_snapshot: null }, { seller_name_snapshot: '' }],
+          shipment: {
+            assigned_user_id: volunteerId,
+            assigned_user: { role: { not: 'ADMIN' } },
+          },
+        },
+      ],
+    });
+  }
+  return { AND: conditions };
+}
+
+async function resolveSelection(
+  tx: Prisma.TransactionClient,
+  where: Prisma.ordersWhereInput,
+  { excludedOrderIds, expectedCount }: WarehouseAllCandidatesDto,
+) {
+  const excluded = new Set(excludedOrderIds.map((id) => id.toLowerCase()));
+  const matches = await tx.orders.findMany({ where, select: { id: true } });
+  const ids = matches.map(({ id }) => id).filter((id) => !excluded.has(id));
+  if (ids.length !== expectedCount) throw selectionChanged();
+  return ids;
+}
+
 export async function createTeamWarehouseBatch(
   tx: Prisma.TransactionClient,
   actorId: string,
-  { name, teamId, leaderId, orderIds }: CreateTeamWarehouseBatch,
+  {
+    name,
+    teamId,
+    leaderId,
+    orderIds: explicitIds,
+    selection,
+  }: CreateTeamWarehouseBatch,
 ) {
+  const filters = selection?.filters ?? {};
+  const where = warehouseCandidateWhere(teamId, filters);
+  const batchId = selection?.requestId.toLowerCase();
+  if (selection && batchId) {
+    const lockKey = `warehouse-batch-request:${batchId}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+    const isNew = await registerWarehouseRequest(
+      tx,
+      'warehouse-batch-create',
+      batchId,
+      {
+        actorId,
+        name,
+        teamId,
+        leaderId,
+        filters: {
+          q: filters.q ?? null,
+          paymentStatus: filters.paymentStatus ?? null,
+          volunteerId: filters.volunteerId ?? null,
+          from: filters.from ?? null,
+          to: filters.to ?? null,
+        },
+        excludedOrderIds: [...selection.excludedOrderIds].sort(),
+        expectedCount: selection.expectedCount,
+      },
+    );
+    if (!isNew) return { id: batchId };
+  }
+
+  const orderIds = selection
+    ? await resolveSelection(tx, where, selection)
+    : explicitIds;
+  if (!orderIds?.length) {
+    throw new BadRequestException('Chọn ít nhất một đơn để chốt đợt.');
+  }
   await lockWarehouseOrders(tx, orderIds);
   const leader = await lockMember(tx, teamId, leaderId, true);
   const orders = await tx.orders.findMany({
-    where: { id: { in: orderIds }, ...teamWarehouseCandidate(teamId) },
+    where: { ...where, id: { in: orderIds } },
     include: { items: true, shipment: true, warehouse_batch_order: true },
     orderBy: { id: 'asc' },
   });
   if (orders.length !== orderIds.length) {
-    const previousBatch = await findMatchingBatch(tx, actorId, {
-      name,
-      teamId,
-      leaderId,
-      orderIds,
-    });
-    if (previousBatch) return { id: previousBatch.id };
-    throw new ConflictException(
-      'Danh sách đơn đã thay đổi. Hãy tải lại và kiểm tra đơn thuộc đội.',
-    );
+    if (!selection) {
+      const previousBatch = await findMatchingBatch(tx, actorId, {
+        name,
+        teamId,
+        leaderId,
+        orderIds,
+      });
+      if (previousBatch) return { id: previousBatch.id };
+    }
+    throw selectionChanged();
   }
 
   const owner = { team_id: teamId, leader_id: leaderId };
@@ -121,6 +250,7 @@ export async function createTeamWarehouseBatch(
   const now = new Date();
   const batch = await tx.warehouse_batches.create({
     data: {
+      id: batchId,
       name,
       created_by_user_id: actorId,
       workflow_version: 2,
@@ -129,6 +259,9 @@ export async function createTeamWarehouseBatch(
     },
   });
 
+  const batchOrders: Prisma.warehouse_batch_ordersCreateManyInput[] = [];
+  const batchLines: Prisma.warehouse_order_linesCreateManyInput[] = [];
+  const legacyIds: string[] = [];
   for (const order of orders) {
     const items = expandOrderItems(order.items, catalog);
     if (!items.length)
@@ -151,35 +284,39 @@ export async function createTeamWarehouseBatch(
       return { ...line, ...allocation };
     });
     const legacy = order.warehouse_batch_order;
-    if (legacy) {
-      await tx.warehouse_batch_orders.update({
-        where: { id: legacy.id },
-        data: { order_id: null, legacy_moved_to_batch_id: batch.id },
-      });
-    }
+    if (legacy) legacyIds.push(legacy.id);
     const suppliedByTeam = lines.every((line) => line.central_qty === 0);
-    await tx.warehouse_batch_orders.create({
-      data: {
-        batch_id: batch.id,
-        order_id: order.id,
-        code: order.code,
-        customer_name: order.full_name,
-        team_name: leader.team_name,
-        recipient_id: order.seller_user_id ?? order.shipment?.assigned_user_id,
-        recipient_name:
-          order.seller_name_snapshot || order.shipment?.assigned_name,
-        payment_status: order.payment_status,
-        items,
-        status: suppliedByTeam
-          ? 'HANDED_OVER'
-          : legacy?.status === 'NEEDS_STOCK'
-            ? 'NEEDS_STOCK'
-            : 'WAITING',
-        handed_over_at: suppliedByTeam ? now : null,
-        lines: { createMany: { data: lines } },
-      },
+    const rowId = randomUUID();
+    batchOrders.push({
+      id: rowId,
+      batch_id: batch.id,
+      order_id: order.id,
+      code: order.code,
+      customer_name: order.full_name,
+      team_name: leader.team_name,
+      recipient_id: order.seller_user_id ?? order.shipment?.assigned_user_id,
+      recipient_name:
+        order.seller_name_snapshot || order.shipment?.assigned_name,
+      payment_status: order.payment_status,
+      items,
+      status: suppliedByTeam
+        ? 'HANDED_OVER'
+        : legacy?.status === 'NEEDS_STOCK'
+          ? 'NEEDS_STOCK'
+          : 'WAITING',
+      handed_over_at: suppliedByTeam ? now : null,
+    });
+    batchLines.push(...lines.map((line) => ({ ...line, row_id: rowId })));
+  }
+
+  if (legacyIds.length) {
+    await tx.warehouse_batch_orders.updateMany({
+      where: { id: { in: legacyIds } },
+      data: { order_id: null, legacy_moved_to_batch_id: batch.id },
     });
   }
+  await tx.warehouse_batch_orders.createMany({ data: batchOrders });
+  await tx.warehouse_order_lines.createMany({ data: batchLines });
 
   for (const [variantId, quantity] of allocated) {
     if (!quantity) continue;
@@ -214,7 +351,12 @@ export async function createTeamWarehouseBatch(
 async function findMatchingBatch(
   tx: Prisma.TransactionClient,
   actorId: string,
-  { name, teamId, leaderId, orderIds }: CreateTeamWarehouseBatch,
+  {
+    name,
+    teamId,
+    leaderId,
+    orderIds,
+  }: WarehouseBatchInput & { orderIds: string[] },
 ) {
   const match = await tx.warehouse_batches.findFirst({
     where: {

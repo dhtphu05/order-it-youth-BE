@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -34,8 +35,8 @@ import {
   TeamWarehouseOrdersQueryDto,
   TeamWarehousePageDto,
   TeamWarehouseScopeDto,
-  TeamWarehouseSearchDto,
   TeamWarehouseStockOrdersQueryDto,
+  WarehouseCandidatesQueryDto,
   WarehouseDeliveryAttemptDto,
   WarehouseDeliveryResultDto,
 } from './team-warehouse-dto';
@@ -64,8 +65,13 @@ export class AdminTeamWarehouseController {
   }
 
   @Get('candidates')
-  candidates(@Query() query: TeamWarehouseSearchDto) {
+  candidates(@Query() query: WarehouseCandidatesQueryDto) {
     return this.read.candidates(query);
+  }
+
+  @Get('candidates/volunteers')
+  candidateVolunteers(@Query() { teamId }: TeamWarehouseScopeDto) {
+    return this.read.candidateVolunteers(teamId);
   }
 
   @Post('preview')
@@ -84,6 +90,9 @@ export class AdminTeamWarehouseController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() input: CreateTeamWarehouseBatchDto,
   ) {
+    if (input.orderIds && input.selection) {
+      throw new BadRequestException('Chỉ gửi một cách chọn đơn cho đợt gom.');
+    }
     return this.commands.create(user.id, input);
   }
 

@@ -1,4 +1,8 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  IntersectionType,
+} from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -8,6 +12,7 @@ import {
   IsBoolean,
   IsDateString,
   IsIn,
+  IsISO8601,
   IsInt,
   IsNotEmpty,
   IsObject,
@@ -24,6 +29,7 @@ import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 const maxQuantity = 2_147_483_647;
 const maxRows = 200;
+const candidatePaymentStatuses = ['PENDING', 'SUCCESS'] as const;
 const dispatchActions = ['DISPATCH', 'NEEDS_STOCK', 'READY'] as const;
 const settlementActions = ['RETURN_CENTRAL', 'WRITE_OFF_DAMAGED'] as const;
 const mineFocusOptions = ['DELIVERY', 'PAYMENT', 'ALL'] as const;
@@ -118,6 +124,40 @@ export class TeamWarehouseSearchDto extends TeamWarehousePageDto {
   q?: string;
 }
 
+export class WarehouseCandidateFiltersDto {
+  @ApiPropertyOptional({ maxLength: 160 })
+  @IsOptional()
+  @Transform(trimText)
+  @IsString()
+  @MaxLength(160)
+  q?: string;
+
+  @ApiPropertyOptional({ enum: candidatePaymentStatuses })
+  @IsOptional()
+  @IsIn(candidatePaymentStatuses)
+  paymentStatus?: (typeof candidatePaymentStatuses)[number];
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  volunteerId?: string;
+
+  @ApiPropertyOptional({ format: 'date-time' })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  from?: string;
+
+  @ApiPropertyOptional({ format: 'date-time' })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  to?: string;
+}
+
+export class WarehouseCandidatesQueryDto extends IntersectionType(
+  TeamWarehousePageDto,
+  WarehouseCandidateFiltersDto,
+) {}
+
 export class TeamWarehouseOrdersQueryDto extends TeamWarehouseSearchDto {
   @ApiPropertyOptional({ enum: ['CASH', 'TRANSFER'] })
   @IsOptional()
@@ -166,16 +206,63 @@ export class AdminWarehouseStockOrdersQueryDto extends TeamWarehouseStockOrdersQ
 }
 
 class WarehouseOrderIdsDto {
-  @ApiProperty({ type: [String], maxItems: maxRows, minItems: 1 })
+  @ApiProperty({ type: [String], minItems: 1 })
   @IsArray()
   @ArrayNotEmpty()
-  @ArrayMaxSize(maxRows)
   @ArrayUnique()
   @IsUUID('all', { each: true })
   orderIds!: string[];
 }
 
-export class CreateTeamWarehouseBatchDto extends WarehouseOrderIdsDto {
+export class WarehouseAllCandidatesDto {
+  @ApiProperty({ enum: ['ALL'] })
+  @IsIn(['ALL'])
+  mode!: 'ALL';
+
+  @ApiProperty({ type: WarehouseCandidateFiltersDto })
+  @IsObject()
+  @ValidateNested()
+  @Type(() => WarehouseCandidateFiltersDto)
+  filters!: WarehouseCandidateFiltersDto;
+
+  @ApiProperty({ type: [String] })
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  excludedOrderIds!: string[];
+
+  @ApiProperty({ minimum: 1 })
+  @IsInt()
+  @Min(1)
+  expectedCount!: number;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID('4')
+  requestId!: string;
+}
+
+export class CreateTeamWarehouseBatchDto {
+  @ApiPropertyOptional({ type: [String], minItems: 1 })
+  @ValidateIf(
+    (input: CreateTeamWarehouseBatchDto, value: unknown) =>
+      value !== undefined || input.selection === undefined,
+  )
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  orderIds?: string[];
+
+  @ApiPropertyOptional({ type: WarehouseAllCandidatesDto })
+  @ValidateIf(
+    (input: CreateTeamWarehouseBatchDto, value: unknown) =>
+      value !== undefined || input.orderIds === undefined,
+  )
+  @IsObject()
+  @ValidateNested()
+  @Type(() => WarehouseAllCandidatesDto)
+  selection?: WarehouseAllCandidatesDto;
+
   @ApiProperty({ maxLength: 120 })
   @Transform(trimText)
   @IsString()
