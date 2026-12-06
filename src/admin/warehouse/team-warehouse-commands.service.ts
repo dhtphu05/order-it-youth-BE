@@ -23,6 +23,8 @@ import {
   lockMember,
   lockTeamStock,
   lockWarehouseOrders,
+  paidRefusalAudit,
+  paidRefusalDetails,
   paidRefusalPrefix,
   registerWarehouseRequest,
   releaseCentralStock,
@@ -343,12 +345,21 @@ export class TeamWarehouseCommands {
           'Chỉ báo admin khi đơn đã thanh toán và TNV còn giữ hàng.',
         );
       }
-      const escalation = paidRefusalPrefix + reason;
-      if (
-        action === 'FAILED' &&
-        row.order.delivery_failed_reason?.startsWith(paidRefusalPrefix)
-      ) {
-        if (row.order.delivery_failed_reason === escalation) return done;
+      const existing = await tx.audit_logs.findFirst({
+        where: {
+          ...paidRefusalAudit,
+          entity_id: orderId,
+          details: { path: ['deliveryAttempts'], equals: row.order.delivery_attempts },
+        },
+        select: { details: true },
+      });
+      const previousReason = row.order.delivery_failed_reason;
+      const escalatedReason = paidRefusalDetails(existing?.details ?? null)?.reason
+        ?? (previousReason?.startsWith(paidRefusalPrefix)
+          ? previousReason.slice(paidRefusalPrefix.length)
+          : null);
+      if (action === 'FAILED' && escalatedReason !== null) {
+        if (escalatedReason === reason) return done;
         throw deliveryStateChanged();
       }
       if (
@@ -357,28 +368,19 @@ export class TeamWarehouseCommands {
       ) {
         throw deliveryStateChanged();
       }
-      if (
-        !expectedUpdatedAt &&
-        row.order.delivery_failed_reason === escalation
-      ) {
-        return done;
-      }
+      if (!expectedUpdatedAt && escalatedReason === reason) return done;
 
       const deliveryAttempts =
         row.order.delivery_attempts + (action === 'FAILED' ? 0 : 1);
       await this.recordFailedDelivery(
         tx,
         orderId,
-        escalation,
-        action === 'FAILED'
-          ? (row.order.delivery_failed_at ?? new Date())
-          : new Date(),
-        action === 'FAILED' ? 0 : 1,
+        action === 'FAILED' ? undefined : paidRefusalPrefix + reason,
       );
       await auditWarehouse(
         tx,
         actorId,
-        'TEAM_WAREHOUSE_PAID_REFUSAL',
+        paidRefusalAudit.action,
         orderId,
         {
           reason,
@@ -484,7 +486,7 @@ export class TeamWarehouseCommands {
       if (action !== 'READY' || deliveryAttempts !== expectedDeliveryAttempts) {
         throw deliveryStateChanged();
       }
-      await this.recordFailedDelivery(tx, orderId, reason, new Date(), 1);
+      await this.recordFailedDelivery(tx, orderId, reason);
       await auditWarehouse(
         tx,
         actorId,
@@ -550,17 +552,17 @@ export class TeamWarehouseCommands {
   private async recordFailedDelivery(
     tx: Transaction,
     orderId: string,
-    reason: string,
-    failedAt: Date,
-    increment: 0 | 1,
+    reason?: string,
   ) {
     await tx.orders.update({
       where: { id: orderId },
       data: {
         order_status: 'DELIVERY_FAILED',
-        delivery_failed_at: failedAt,
-        delivery_attempts: { increment },
-        delivery_failed_reason: reason,
+        ...(reason !== undefined && {
+          delivery_failed_at: new Date(),
+          delivery_attempts: { increment: 1 },
+          delivery_failed_reason: reason,
+        }),
       },
     });
     await tx.shipments.update({

@@ -105,7 +105,7 @@ export const warehouseOrderSelection = {
   lines: { orderBy: [{ name: 'asc' }, { variant_id: 'asc' }] },
 } satisfies Prisma.warehouse_batch_ordersSelect;
 
-type SelectedWarehouseOrder = Prisma.warehouse_batch_ordersGetPayload<{
+export type SelectedWarehouseOrder = Prisma.warehouse_batch_ordersGetPayload<{
   select: typeof warehouseOrderSelection;
 }>;
 type PhaseState = Pick<SelectedWarehouseOrder, keyof typeof phaseState> & {
@@ -284,6 +284,7 @@ function mayConfirmPayment(
 export function readWarehouseOrder(
   row: SelectedWarehouseOrder,
   actorId: string | null = null,
+  escalationReason?: string,
 ) {
   const { order } = row;
   const phase = warehouseOrderPhase(row);
@@ -310,8 +311,11 @@ export function readWarehouseOrder(
       : null;
   const actorAction = actorId === row.volunteer_id ? holderAction : null;
   const deliveryStatus = warehouseDeliveryStatus(order, phase, holderAction);
-  const activeEscalation = deliveryStatus === 'FAILED' && phase === 'AT_VOLUNTEER'
-    && Boolean(order?.delivery_failed_reason?.startsWith(paidRefusalPrefix));
+  const refusalReason = deliveryStatus === 'FAILED' && phase === 'AT_VOLUNTEER'
+    ? escalationReason ?? (order?.delivery_failed_reason?.startsWith(paidRefusalPrefix)
+      ? readableDeliveryFailure(order.delivery_failed_reason)
+      : null)
+    : null;
   return {
     ...commonOrderView(order, phase),
     deliveryStatus,
@@ -337,7 +341,7 @@ export function readWarehouseOrder(
     canRetryDelivery: actorAction === 'FAILED',
     canReportPaidRefusal: resolvedPaymentStatus === payment_status.SUCCESS
       && holderAction !== null
-      && !activeEscalation,
+      && refusalReason === null,
     canCancelBomb: Boolean(
       order &&
         !order.stock_restored_at &&
@@ -346,7 +350,7 @@ export function readWarehouseOrder(
         phase !== 'DELIVERED' &&
         resolvedPaymentStatus === payment_status.PENDING,
     ),
-    refusalReason: activeEscalation ? readableDeliveryFailure(order?.delivery_failed_reason) : null,
+    refusalReason,
     canRecover: phase === 'CANCELLED' && hasVolunteerHoldings,
     items,
   };

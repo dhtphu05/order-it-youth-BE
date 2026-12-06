@@ -4,6 +4,15 @@ import { Prisma } from '@prisma/client';
 
 type Transaction = Prisma.TransactionClient;
 export const paidRefusalPrefix = 'Khách từ chối nhận · ';
+export const paidRefusalAudit = { entity: 'ORDER', action: 'TEAM_WAREHOUSE_PAID_REFUSAL' };
+
+export function paidRefusalDetails(details: Prisma.JsonValue) {
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return null;
+  const { reason, deliveryAttempts } = details;
+  return typeof reason === 'string' && typeof deliveryAttempts === 'number'
+    ? { reason, deliveryAttempts }
+    : null;
+}
 
 export type WarehouseOwner = { team_id: string; leader_id: string };
 export type Recovery = { variantId: string; good: number; damaged: number };

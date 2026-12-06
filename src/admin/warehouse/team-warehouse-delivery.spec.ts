@@ -2,7 +2,6 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { OrderStatus, shipment_status } from '@prisma/client';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { TeamWarehouseCommands } from './team-warehouse-commands.service';
-import { paidRefusalPrefix } from './team-warehouse-stock';
 
 const orderId = '40b89ebf-7957-4dfe-8be3-2968d45de3a0';
 const teamId = '20075865-85fc-4d6c-8528-1d7f518ceb31';
@@ -45,6 +44,7 @@ function fixture() {
       { variant_id: 'variant', quantity: 2, volunteer_qty: 2, leader_qty: 0 },
     ],
   };
+  const createAudit = jest.fn();
   const tx = {
     $queryRaw: jest
       .fn()
@@ -74,7 +74,14 @@ function fixture() {
       ),
     },
     warehouse_order_lines: { update: jest.fn() },
-    audit_logs: { create: jest.fn() },
+    audit_logs: {
+      create: createAudit,
+      findFirst: jest.fn(({ where }) =>
+        createAudit.mock.calls.find(([{ data }]) =>
+          data.action === where.action && data.details.deliveryAttempts === where.details.equals,
+        )?.[0].data,
+      ),
+    },
   };
   const commands = new TeamWarehouseCommands({
     $transaction: (run: (database: typeof tx) => unknown) => run(tx),
@@ -161,6 +168,7 @@ describe('team warehouse delivery outcomes', () => {
     order.payment_status = 'SUCCESS';
     await report();
     const snapshotBeforeEscalation = order.updated_at.toISOString();
+    const failedAt = order.delivery_failed_at;
     const escalate = () =>
       commands.reportPaidRefusal(
         leaderId,
@@ -173,9 +181,19 @@ describe('team warehouse delivery outcomes', () => {
     await escalate();
     expect(order.delivery_attempts).toBe(1);
     expect(order.payment_status).toBe('SUCCESS');
-    expect(order.delivery_failed_reason).toBe(
-      paidRefusalPrefix + 'Khách xin hẹn lại',
-    );
+    expect(order.delivery_failed_reason).toBe(reason);
+    expect(order.delivery_failed_at).toEqual(failedAt);
+    await expect(report()).resolves.toEqual({ ok: true });
+    expect(tx.audit_logs.create).toHaveBeenNthCalledWith(2, {
+      data: expect.objectContaining({
+        actor_user_id: leaderId,
+        action: 'TEAM_WAREHOUSE_PAID_REFUSAL',
+        details: expect.objectContaining({
+          reason: 'Khách xin hẹn lại',
+          deliveryAttempts: 1,
+        }),
+      }),
+    });
     await retry();
     await expect(escalate()).rejects.toBeInstanceOf(ConflictException);
     expect(order).toMatchObject({

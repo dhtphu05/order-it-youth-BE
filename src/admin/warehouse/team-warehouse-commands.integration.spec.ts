@@ -529,19 +529,26 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
     await expect(
       Promise.all([reportFirstFailure(), reportFirstFailure()]),
     ).resolves.toEqual([{ ok: true }, { ok: true }]);
+    const failedAt = (await held(paid.id)).order?.delivery_failed_at;
     await orders.reportPaidRefusal(leader.id, team.id, paid.id, 'Không nhận');
     await orders.reportPaidRefusal(leader.id, team.id, paid.id, 'Không nhận');
     expect((await held(paid.id)).order).toMatchObject({
       order_status: 'DELIVERY_FAILED',
       payment_status: 'SUCCESS',
       delivery_attempts: 1,
+      delivery_failed_reason: firstFailure.reason,
+      delivery_failed_at: failedAt,
     });
     expect((await held(paid.id)).lines[0].volunteer_qty).toBe(1);
     const paidDetail = await reads.batch(paidBatch.id, {
       teamId: team.id,
       leaderId: leader.id,
     });
-    expect(paidDetail.orders[0].refusalReason).toBe('Không nhận');
+    expect(paidDetail.orders[0]).toMatchObject({
+      canReportPaidRefusal: false,
+      deliveryFailedReason: firstFailure.reason,
+      refusalReason: 'Không nhận',
+    });
     const staleDeliveryRace = await Promise.allSettled([
       orders.retryDelivery(volunteer.id, team.id, paid.id, 1),
       orders.delivered(volunteer.id, team.id, paid.id, 0),
@@ -556,6 +563,12 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
       delivery_attempts: 1,
     });
     expect((await held(paid.id)).lines[0].volunteer_qty).toBe(1);
+    const retriedDetail = await reads.batch(paidBatch.id);
+    expect(retriedDetail.orders[0]).toMatchObject({
+      canReportPaidRefusal: true,
+      deliveryFailedReason: firstFailure.reason,
+      refusalReason: null,
+    });
     const history = await reads.deliveryHistory(paid.id, {
       teamId: team.id,
       actorId: volunteer.id,

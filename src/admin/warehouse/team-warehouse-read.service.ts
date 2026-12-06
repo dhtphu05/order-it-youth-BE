@@ -34,6 +34,7 @@ import {
   warehouseOrderSelection,
   warehouseVolunteerIdentity,
   warehouseVolunteerSelection,
+  type SelectedWarehouseOrder,
 } from './team-warehouse-read-model';
 import {
   heldUnits,
@@ -41,6 +42,7 @@ import {
   warehouseVariantName,
   type WarehouseStockScope,
 } from './team-warehouse-read-stock';
+import { paidRefusalAudit, paidRefusalDetails } from './team-warehouse-stock';
 import { collectVariantIds, expandOrderItems } from './warehouse-pick-list';
 import {
   readActiveWarehouseTeams,
@@ -328,7 +330,10 @@ export class TeamWarehouseReadService {
       },
     });
     if (!batch) throw new NotFoundException('Không tìm thấy đợt bàn giao.');
-    const orders = batch.orders.map((row) => readWarehouseOrder(row));
+    const refusals = await this.paidRefusalReasons(batch.orders);
+    const orders = batch.orders.map((row) =>
+      readWarehouseOrder(row, null, refusals.get(row.order_id ?? '')),
+    );
     return {
       ...summarizeWarehouseBatch(batch, batch.orders[0]?.team_name ?? null),
       orders,
@@ -429,7 +434,37 @@ export class TeamWarehouseReadService {
         ...pageOf(query),
       }),
     ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-    return { total, totalAmountVnd: totals._count === total ? totals._sum.grand_total_vnd ?? 0 : null, data: rows.map((row) => readWarehouseOrder(row)) };
+    const refusals = await this.paidRefusalReasons(rows);
+    return {
+      total,
+      totalAmountVnd: totals._count === total ? totals._sum.grand_total_vnd ?? 0 : null,
+      data: rows.map((row) => readWarehouseOrder(row, null, refusals.get(row.order_id ?? ''))),
+    };
+  }
+
+  private async paidRefusalReasons(rows: (SelectedWarehouseOrder | null)[]) {
+    const attempts = new Map<string, number>();
+    for (const row of rows) {
+      const order = row?.order;
+      if (order?.payment_status === payment_status.SUCCESS &&
+          (order.order_status === OrderStatus.DELIVERY_FAILED || order.shipment?.status === shipment_status.FAILED)) {
+        attempts.set(order.id, order.delivery_attempts);
+      }
+    }
+    const reasons = new Map<string, string>();
+    if (!attempts.size) return reasons;
+    const events = await this.prisma.audit_logs.findMany({
+      where: { ...paidRefusalAudit, entity_id: { in: [...attempts.keys()] } },
+      select: { entity_id: true, details: true },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+    });
+    for (const { entity_id: id, details } of events) {
+      const event = paidRefusalDetails(details);
+      if (id && event && event.deliveryAttempts === attempts.get(id) && !reasons.has(id)) {
+        reasons.set(id, event.reason);
+      }
+    }
+    return reasons;
   }
 
   async mine(query: TeamWarehouseMineQueryDto, userId: string) {
@@ -537,13 +572,14 @@ export class TeamWarehouseReadService {
         { sku: variant.sku, name: warehouseVariantName(variant) },
       ]),
     );
+    const refusals = await this.paidRefusalReasons(rows.map(({ warehouse_batch_order }) => warehouse_batch_order));
     return {
       total: totals._count,
       totalAmountVnd: totals._sum.grand_total_vnd ?? 0,
       data: rows.map((order) => {
         const row = order.warehouse_batch_order;
         if (row?.batch.workflow_version === 2)
-          return readWarehouseOrder(row, userId);
+          return readWarehouseOrder(row, userId, refusals.get(order.id));
         const legacyRecipient =
           row?.status === Status.HANDED_OVER
             ? { id: row.recipient_id, name: row.recipient_name }
