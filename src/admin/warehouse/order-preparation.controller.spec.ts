@@ -175,14 +175,17 @@ describe('order preparation HTTP boundaries', () => {
   it.each([
     { mode: 'EXPLICIT', orderIds: null },
     { mode: 'ALL', excludedOrderIds: null },
-  ])('rejects explicit null selection arrays before reading orders', async (selection) => {
-    await request(app.getHttpServer())
-      .post(`${base}/summary`)
-      .set('Authorization', authorization)
-      .send({ teamId, filters: {}, selection })
-      .expect(400);
-    expect(prisma.orders.findMany).not.toHaveBeenCalled();
-  });
+  ])(
+    'rejects explicit null selection arrays before reading orders',
+    async (selection) => {
+      await request(app.getHttpServer())
+        .post(`${base}/summary`)
+        .set('Authorization', authorization)
+        .send({ teamId, filters: {}, selection })
+        .expect(400);
+      expect(prisma.orders.findMany).not.toHaveBeenCalled();
+    },
+  );
 
   it('validates nested summary filters and reversed dates', async () => {
     for (const filters of [
