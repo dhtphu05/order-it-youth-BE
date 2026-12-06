@@ -23,10 +23,13 @@ import {
   AdminWarehouseStockOrdersQueryDto,
   AdminWarehouseStockQueryDto,
   CancelWarehouseBombDto,
+  ConfirmWarehouseDeliveryDto,
   CreateTeamWarehouseBatchDto,
   DispatchTeamWarehouseBatchDto,
   HandoverTeamWarehouseBatchDto,
   RecoverWarehouseOrderDto,
+  ReportWarehouseDeliveryFailureDto,
+  ReportWarehousePaidRefusalDto,
   SettleWarehouseStockDto,
   TeamWarehouseMineQueryDto,
   TeamWarehouseOrdersQueryDto,
@@ -34,8 +37,11 @@ import {
   TeamWarehouseScopeDto,
   TeamWarehouseSearchDto,
   TeamWarehouseStockOrdersQueryDto,
+  WarehouseDeliveryAttemptDto,
+  WarehouseDeliveryResultDto,
 } from './team-warehouse-dto';
 import { TeamWarehouseCommands } from './team-warehouse-commands.service';
+import { DeliveryHistoryDto } from './team-warehouse-delivery-history.dto';
 import { TeamWarehouseReadService } from './team-warehouse-read.service';
 
 @ApiTags('Admin – Team warehouse')
@@ -101,6 +107,12 @@ export class AdminTeamWarehouseController {
   @Get('stock/orders')
   stockOrders(@Query() query: AdminWarehouseStockOrdersQueryDto) {
     return this.read.heldOrders(query, query.leaderId);
+  }
+
+  @Get('orders/:id/delivery-history')
+  @ApiOkResponse({ type: DeliveryHistoryDto })
+  deliveryHistory(@Param('id', ParseUUIDPipe) id: string) {
+    return this.read.deliveryHistory(id);
   }
 
   @Post('stock/settle')
@@ -213,9 +225,15 @@ export class TeamWarehouseController {
     @CurrentUser() user: AuthenticatedUser,
     @Query() { teamId }: TeamWarehouseScopeDto,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() input: CancelWarehouseBombDto,
+    @Body() input: ReportWarehousePaidRefusalDto,
   ) {
-    return this.commands.reportPaidRefusal(user.id, teamId, id, input.reason);
+    return this.commands.reportPaidRefusal(
+      user.id,
+      teamId,
+      id,
+      input.reason,
+      input.expectedUpdatedAt,
+    );
   }
 
   @Post('orders/:id/recover')
@@ -239,13 +257,59 @@ export class TeamWarehouseController {
     return this.read.mine(query, user.id);
   }
 
-  @Post('orders/:id/delivered')
-  @HttpCode(HttpStatus.OK)
-  delivered(
+  @Get('orders/:id/delivery-history')
+  @ApiOkResponse({ type: DeliveryHistoryDto })
+  deliveryHistory(
     @CurrentUser() user: AuthenticatedUser,
     @Query() { teamId }: TeamWarehouseScopeDto,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    return this.commands.delivered(user.id, teamId, id);
+    return this.read.deliveryHistory(id, { teamId, actorId: user.id });
+  }
+
+  @Post('orders/:id/delivered')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ type: WarehouseDeliveryResultDto })
+  delivered(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() { teamId }: TeamWarehouseScopeDto,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input?: ConfirmWarehouseDeliveryDto,
+  ) {
+    return this.commands.delivered(
+      user.id,
+      teamId,
+      id,
+      input?.expectedDeliveryAttempts,
+    );
+  }
+
+  @Post('orders/:id/delivery-failed')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ type: WarehouseDeliveryResultDto })
+  reportDeliveryFailure(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() { teamId }: TeamWarehouseScopeDto,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: ReportWarehouseDeliveryFailureDto,
+  ) {
+    return this.commands.reportDeliveryFailure(user.id, teamId, id, input);
+  }
+
+  @Post('orders/:id/retry-delivery')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ type: WarehouseDeliveryResultDto })
+  retryDelivery(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() { teamId }: TeamWarehouseScopeDto,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() { expectedDeliveryAttempts }: WarehouseDeliveryAttemptDto,
+  ) {
+    return this.commands.retryDelivery(
+      user.id,
+      teamId,
+      id,
+      expectedDeliveryAttempts,
+    );
   }
 }

@@ -6,6 +6,7 @@ import {
   ArrayUnique,
   IsArray,
   IsBoolean,
+  IsDateString,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -210,6 +211,44 @@ export class CancelWarehouseBombDto {
   @IsNotEmpty()
   @MaxLength(500)
   reason!: string;
+}
+
+export class ReportWarehousePaidRefusalDto extends CancelWarehouseBombDto {
+  @ApiPropertyOptional({ format: 'date-time' })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsDateString()
+  expectedUpdatedAt?: string;
+}
+
+export class WarehouseDeliveryAttemptDto {
+  @ApiProperty({ minimum: 0, maximum: maxQuantity })
+  @IsInt()
+  @Min(0)
+  @Max(maxQuantity)
+  expectedDeliveryAttempts!: number;
+}
+
+export class ReportWarehouseDeliveryFailureDto extends WarehouseDeliveryAttemptDto {
+  @ApiProperty({ maxLength: 500 })
+  @Transform(trimText)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class ConfirmWarehouseDeliveryDto {
+  @ApiPropertyOptional({ minimum: 0, maximum: maxQuantity })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(maxQuantity)
+  expectedDeliveryAttempts?: number;
+}
+
+export class WarehouseDeliveryResultDto {
+  @ApiProperty({ type: Boolean, example: true })
+  ok!: true;
 }
 
 class RecoverWarehouseItemDto {

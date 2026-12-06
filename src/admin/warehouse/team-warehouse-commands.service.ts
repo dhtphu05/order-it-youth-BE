@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -10,6 +11,10 @@ import {
   createTeamWarehouseBatch,
   type CreateTeamWarehouseBatch,
 } from './team-warehouse-command-create';
+import {
+  isWarehouseDeliveryOpen,
+  warehouseDeliveryAction,
+} from './team-warehouse-delivery-state';
 import {
   addTeamStock,
   applyRecovery,
@@ -25,7 +30,11 @@ import {
 } from './team-warehouse-stock';
 
 type Transaction = Prisma.TransactionClient;
-const snapshot = { batch: true, order: true, lines: true } as const;
+const snapshot = {
+  batch: true,
+  order: { include: { shipment: true } },
+  lines: true,
+} as const;
 type Row = Prisma.warehouse_batch_ordersGetPayload<{
   include: typeof snapshot;
 }>;
@@ -35,6 +44,14 @@ type SettleStock = {
   items: { variantId: string; quantity: number }[];
 };
 const done = { ok: true } as const;
+
+function deliveryStateChanged() {
+  return new ConflictException({
+    error_code: 'DELIVERY_STATE_CHANGED',
+    message:
+      'Tiến độ giao khách đã thay đổi. Hãy tải lại đơn trước khi thao tác.',
+  });
+}
 
 @Injectable()
 export class TeamWarehouseCommands {
@@ -148,12 +165,16 @@ export class TeamWarehouseCommands {
         const volunteer = await lockMember(tx, teamId, volunteerId);
         const now = new Date();
         for (const row of rows) {
-          if (row.volunteer_id === volunteerId) continue;
+          if (row.volunteer_id === volunteerId && row.volunteer_handed_over_at)
+            continue;
           this.assertOpen(row);
           if (
             row.volunteer_id ||
             row.status !== 'HANDED_OVER' ||
-            row.lines.some((line) => line.leader_qty !== line.quantity)
+            !row.lines.length ||
+            row.lines.some(
+              (line) => line.quantity <= 0 || line.leader_qty !== line.quantity,
+            )
           ) {
             throw new ConflictException(
               'Chỉ bàn giao đơn đủ hàng và chưa giao cho TNV khác.',
@@ -182,6 +203,15 @@ export class TeamWarehouseCommands {
             create: { order_id: orderId, ...assignee },
             update: assignee,
           });
+          if (row.order.order_status === 'DELIVERY_FAILED') {
+            await tx.orders.update({
+              where: { id: orderId },
+              data: {
+                order_status:
+                  row.order.payment_status === 'SUCCESS' ? 'PAID' : 'CREATED',
+              },
+            });
+          }
           await tx.warehouse_batch_orders.update({
             where: { id: row.id },
             data: {
@@ -301,31 +331,50 @@ export class TeamWarehouseCommands {
     teamId: string,
     orderId: string,
     reason: string,
+    expectedUpdatedAt?: string,
   ) {
     return this.prisma.$transaction(async (tx) => {
       const row = await this.orderRow(tx, orderId);
       await this.assertLeader(tx, row, teamId, actorId);
       this.assertOpen(row);
-      if (
-        row.order.payment_status !== 'SUCCESS' ||
-        !row.lines.some((line) => line.volunteer_qty > 0)
-      ) {
+      const action = warehouseDeliveryAction(row, row.volunteer_id);
+      if (row.order.payment_status !== 'SUCCESS' || !action) {
         throw new ConflictException(
           'Chỉ báo admin khi đơn đã thanh toán và TNV còn giữ hàng.',
         );
       }
-      if (row.order.delivery_failed_reason?.startsWith(paidRefusalPrefix))
+      const escalation = paidRefusalPrefix + reason;
+      if (
+        action === 'FAILED' &&
+        row.order.delivery_failed_reason?.startsWith(paidRefusalPrefix)
+      ) {
+        if (row.order.delivery_failed_reason === escalation) return done;
+        throw deliveryStateChanged();
+      }
+      if (
+        expectedUpdatedAt &&
+        row.order.updated_at.getTime() !== new Date(expectedUpdatedAt).getTime()
+      ) {
+        throw deliveryStateChanged();
+      }
+      if (
+        !expectedUpdatedAt &&
+        row.order.delivery_failed_reason === escalation
+      ) {
         return done;
+      }
 
-      await tx.orders.update({
-        where: { id: orderId },
-        data: {
-          order_status: 'DELIVERY_FAILED',
-          delivery_failed_at: new Date(),
-          delivery_attempts: { increment: 1 },
-          delivery_failed_reason: paidRefusalPrefix + reason,
-        },
-      });
+      const deliveryAttempts =
+        row.order.delivery_attempts + (action === 'FAILED' ? 0 : 1);
+      await this.recordFailedDelivery(
+        tx,
+        orderId,
+        escalation,
+        action === 'FAILED'
+          ? (row.order.delivery_failed_at ?? new Date())
+          : new Date(),
+        action === 'FAILED' ? 0 : 1,
+      );
       await auditWarehouse(
         tx,
         actorId,
@@ -333,6 +382,7 @@ export class TeamWarehouseCommands {
         orderId,
         {
           reason,
+          deliveryAttempts,
           batch_id: row.batch_id,
           volunteer_id: row.volunteer_id,
         },
@@ -405,23 +455,143 @@ export class TeamWarehouseCommands {
     });
   }
 
-  async delivered(actorId: string, teamId: string, orderId: string) {
+  async reportDeliveryFailure(
+    actorId: string,
+    teamId: string,
+    orderId: string,
+    {
+      reason,
+      expectedDeliveryAttempts,
+    }: { reason: string; expectedDeliveryAttempts: number },
+  ) {
+    if (reason.startsWith(paidRefusalPrefix)) {
+      throw new BadRequestException(
+        'Vui lòng nhập lý do giao thất bại, không kèm nhãn hệ thống.',
+      );
+    }
     return this.prisma.$transaction(async (tx) => {
-      const row = await this.orderRow(tx, orderId);
-      if (this.owner(row).team_id !== teamId || row.volunteer_id !== actorId) {
-        throw new ForbiddenException(
-          'Bạn chỉ xác nhận giao khách cho đơn đã được bàn giao cho mình.',
-        );
-      }
-      await lockMember(tx, teamId, actorId);
-      if (row.customer_handed_over_at) return done;
+      const row = await this.holderOrder(tx, actorId, teamId, orderId);
       this.assertOpen(row);
+      const action = warehouseDeliveryAction(row, actorId);
+      const deliveryAttempts = row.order.delivery_attempts;
       if (
-        !row.lines.length ||
-        row.lines.some((line) => line.volunteer_qty !== line.quantity)
+        action === 'FAILED' &&
+        deliveryAttempts === expectedDeliveryAttempts + 1 &&
+        row.order.delivery_failed_reason === reason
       ) {
-        throw new ConflictException('Đơn chưa được bàn giao đủ cho TNV.');
+        return done;
       }
+      if (action !== 'READY' || deliveryAttempts !== expectedDeliveryAttempts) {
+        throw deliveryStateChanged();
+      }
+      await this.recordFailedDelivery(tx, orderId, reason, new Date(), 1);
+      await auditWarehouse(
+        tx,
+        actorId,
+        'TEAM_WAREHOUSE_DELIVERY_FAILED',
+        orderId,
+        {
+          reason,
+          deliveryAttempts: deliveryAttempts + 1,
+          batch_id: row.batch_id,
+          volunteer_id: actorId,
+        },
+      );
+      return done;
+    });
+  }
+
+  async retryDelivery(
+    actorId: string,
+    teamId: string,
+    orderId: string,
+    expectedDeliveryAttempts: number,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const row = await this.holderOrder(tx, actorId, teamId, orderId);
+      this.assertOpen(row);
+      const action = warehouseDeliveryAction(row, actorId);
+      const deliveryAttempts = row.order.delivery_attempts;
+      if (deliveryAttempts !== expectedDeliveryAttempts)
+        throw deliveryStateChanged();
+      if (
+        action === 'READY' &&
+        deliveryAttempts > 0 &&
+        row.order.delivery_failed_at
+      )
+        return done;
+      if (action !== 'FAILED') throw deliveryStateChanged();
+      await tx.orders.update({
+        where: { id: orderId },
+        data: {
+          order_status:
+            row.order.payment_status === 'SUCCESS' ? 'PAID' : 'CREATED',
+        },
+      });
+      await tx.shipments.update({
+        where: { order_id: orderId },
+        data: { status: 'ASSIGNED' },
+      });
+      await auditWarehouse(
+        tx,
+        actorId,
+        'TEAM_WAREHOUSE_DELIVERY_RETRY',
+        orderId,
+        {
+          deliveryAttempts,
+          batch_id: row.batch_id,
+          volunteer_id: actorId,
+        },
+      );
+      return done;
+    });
+  }
+
+  private async recordFailedDelivery(
+    tx: Transaction,
+    orderId: string,
+    reason: string,
+    failedAt: Date,
+    increment: 0 | 1,
+  ) {
+    await tx.orders.update({
+      where: { id: orderId },
+      data: {
+        order_status: 'DELIVERY_FAILED',
+        delivery_failed_at: failedAt,
+        delivery_attempts: { increment },
+        delivery_failed_reason: reason,
+      },
+    });
+    await tx.shipments.update({
+      where: { order_id: orderId },
+      data: { status: 'FAILED' },
+    });
+  }
+
+  async delivered(
+    actorId: string,
+    teamId: string,
+    orderId: string,
+    expectedDeliveryAttempts?: number,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const row = await this.holderOrder(tx, actorId, teamId, orderId);
+      if (
+        expectedDeliveryAttempts !== undefined &&
+        row.order?.delivery_attempts !== expectedDeliveryAttempts
+      ) {
+        throw deliveryStateChanged();
+      }
+      if (
+        row.customer_handed_over_at &&
+        !row.order?.deleted_at &&
+        !row.order?.stock_restored_at
+      )
+        return done;
+      this.assertOpen(row);
+      if (warehouseDeliveryAction(row, actorId) !== 'READY')
+        throw deliveryStateChanged();
       const now = new Date();
       for (const line of row.lines) {
         await tx.warehouse_order_lines.update({
@@ -558,6 +728,26 @@ export class TeamWarehouseCommands {
     return row;
   }
 
+  private async holderOrder(
+    tx: Transaction,
+    actorId: string,
+    teamId: string,
+    orderId: string,
+  ) {
+    const row = await this.orderRow(tx, orderId);
+    if (
+      this.owner(row).team_id !== teamId ||
+      row.order?.team_id !== teamId ||
+      row.volunteer_id !== actorId
+    ) {
+      throw new ForbiddenException(
+        'Bạn chỉ cập nhật giao khách cho đơn đã bàn giao cho mình.',
+      );
+    }
+    await lockMember(tx, teamId, actorId);
+    return row;
+  }
+
   private owner(row: Row) {
     const { team_id, leader_id } = row.batch;
     if (!team_id || !leader_id)
@@ -585,9 +775,7 @@ export class TeamWarehouseCommands {
     if (
       !row.order ||
       row.order.team_id !== row.batch.team_id ||
-      row.bombed_at ||
-      row.customer_handed_over_at ||
-      ['CANCELLED', 'FULFILLED'].includes(row.order.order_status)
+      !isWarehouseDeliveryOpen(row)
     ) {
       throw new ConflictException(
         'Đơn đã kết thúc hoặc đã chuyển đội. Hãy kiểm tra lại.',

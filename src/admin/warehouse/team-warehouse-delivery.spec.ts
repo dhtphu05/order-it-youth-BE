@@ -22,6 +22,7 @@ function fixture() {
     grand_total_vnd: 20000,
     deleted_at: null as Date | null,
     stock_restored_at: null as Date | null,
+    updated_at: new Date('2026-12-06T02:00:00Z'),
     delivery_attempts: 0,
     delivery_failed_at: null as Date | null,
     delivery_failed_reason: null as string | null,
@@ -35,12 +36,14 @@ function fixture() {
     batch_id: 'batch',
     batch: { workflow_version: 2, team_id: teamId, leader_id: leaderId },
     status: 'HANDED_OVER',
-    volunteer_id: volunteerId,
-    volunteer_handed_over_at: new Date(),
+    volunteer_id: volunteerId as string | null,
+    volunteer_handed_over_at: new Date() as Date | null,
     customer_handed_over_at: null as Date | null,
     bombed_at: null,
     order,
-    lines: [{ variant_id: 'variant', quantity: 2, volunteer_qty: 2 }],
+    lines: [
+      { variant_id: 'variant', quantity: 2, volunteer_qty: 2, leader_qty: 0 },
+    ],
   };
   const tx = {
     $queryRaw: jest
@@ -48,6 +51,7 @@ function fixture() {
       .mockResolvedValue([{ role: 'MANAGER', full_name: 'TNV', phone: null }]),
     warehouse_batch_orders: {
       findUnique: jest.fn(async () => row),
+      findMany: jest.fn(async () => [row]),
       update: jest.fn(({ data }: { data: object }) => Object.assign(row, data)),
     },
     orders: {
@@ -56,51 +60,25 @@ function fixture() {
         Object.assign(order, {
           ...data,
           delivery_attempts: order.delivery_attempts + attempts,
+          updated_at: new Date(order.updated_at.getTime() + 1),
         });
         return order;
       }),
     },
     shipments: {
-      findUnique: jest.fn(async () => order.shipment),
       update: jest.fn(({ data }: { data: object }) =>
         Object.assign(order.shipment, data),
       ),
-      updateMany: jest.fn(({ data }: { data: object }) => {
-        Object.assign(order.shipment, data);
-        return { count: 1 };
-      }),
+      upsert: jest.fn(({ update }: { update: object }) =>
+        Object.assign(order.shipment, update),
+      ),
     },
     warehouse_order_lines: { update: jest.fn() },
-    audit_logs: {
-      create: jest.fn(),
-      findFirst: jest.fn().mockResolvedValue(null),
-    },
+    audit_logs: { create: jest.fn() },
   };
   const commands = new TeamWarehouseCommands({
     $transaction: (run: (database: typeof tx) => unknown) => run(tx),
-  } as unknown as PrismaService) as unknown as TeamWarehouseCommands & {
-    delivered(
-      actor: string,
-      team: string,
-      id: string,
-      expectedDeliveryAttempts?: number,
-    ): Promise<unknown>;
-    reportDeliveryFailure(
-      actor: string,
-      team: string,
-      id: string,
-      input: {
-        reason: string;
-        expectedDeliveryAttempts: number;
-      },
-    ): Promise<unknown>;
-    retryDelivery(
-      actor: string,
-      team: string,
-      id: string,
-      expectedDeliveryAttempts: number,
-    ): Promise<unknown>;
-  };
+  } as unknown as PrismaService);
   const report = (attempts = 0, detail = reason) =>
     commands.reportDeliveryFailure(volunteerId, teamId, orderId, {
       reason: detail,
@@ -182,24 +160,24 @@ describe('team warehouse delivery outcomes', () => {
     order.order_status = 'PAID';
     order.payment_status = 'SUCCESS';
     await report();
-    await commands.reportPaidRefusal(
-      leaderId,
-      teamId,
-      orderId,
-      'Khách xin hẹn lại',
-    );
-    await commands.reportPaidRefusal(
-      leaderId,
-      teamId,
-      orderId,
-      'Khách xin hẹn lại',
-    );
+    const snapshotBeforeEscalation = order.updated_at.toISOString();
+    const escalate = () =>
+      commands.reportPaidRefusal(
+        leaderId,
+        teamId,
+        orderId,
+        'Khách xin hẹn lại',
+        snapshotBeforeEscalation,
+      );
+    await escalate();
+    await escalate();
     expect(order.delivery_attempts).toBe(1);
     expect(order.payment_status).toBe('SUCCESS');
     expect(order.delivery_failed_reason).toBe(
       paidRefusalPrefix + 'Khách xin hẹn lại',
     );
     await retry();
+    await expect(escalate()).rejects.toBeInstanceOf(ConflictException);
     expect(order).toMatchObject({
       order_status: 'PAID',
       payment_status: 'SUCCESS',
@@ -271,6 +249,35 @@ describe('team warehouse delivery outcomes', () => {
     tx.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     await expect(report()).rejects.toBeInstanceOf(ForbiddenException);
     expect(tx.orders.update).not.toHaveBeenCalled();
+  });
+
+  it('keeps an incomplete order waiting and reopens a failed legacy attempt after confirmed handover', async () => {
+    const { commands, tx, row, order } = fixture();
+    row.volunteer_id = null;
+    row.volunteer_handed_over_at = null;
+    row.lines[0].volunteer_qty = 0;
+    row.lines[0].leader_qty = 1;
+    order.order_status = 'DELIVERY_FAILED';
+    order.delivery_attempts = 1;
+    order.shipment.status = 'FAILED';
+    const confirm = () =>
+      commands.handover(leaderId, teamId, row.batch_id, {
+        orderIds: [orderId],
+        volunteerId,
+      });
+    await expect(confirm()).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.shipments.upsert).not.toHaveBeenCalled();
+    row.lines[0].leader_qty = 2;
+    await expect(confirm()).resolves.toEqual({ ok: true });
+    await expect(confirm()).resolves.toEqual({ ok: true });
+    expect(order).toMatchObject({
+      order_status: 'CREATED',
+      delivery_attempts: 1,
+      shipment: { status: 'ASSIGNED', assigned_user_id: volunteerId },
+    });
+    expect(row.volunteer_handed_over_at).toBeInstanceOf(Date);
+    expect(tx.shipments.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.audit_logs.create).toHaveBeenCalledTimes(1);
   });
 
   it('allows an unpaid transfer to be marked delivered without marking its payment paid', async () => {
