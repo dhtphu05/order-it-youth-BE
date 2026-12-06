@@ -1,8 +1,10 @@
 import { fulfillment_type, payment_status } from '@prisma/client';
 import { Transform } from 'class-transformer';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsDate,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -25,6 +27,11 @@ export class TeamOrderListQueryDto {
   @IsOptional()
   @IsEnum(payment_status)
   paymentStatus?: payment_status;
+
+  @ApiPropertyOptional({ enum: ['CASH', 'TRANSFER'] })
+  @IsOptional()
+  @IsIn(['CASH', 'TRANSFER'])
+  paymentMethod?: 'CASH' | 'TRANSFER';
 
   @IsOptional()
   @IsEnum(fulfillment_type)

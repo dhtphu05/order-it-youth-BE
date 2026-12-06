@@ -1,8 +1,10 @@
 import { shipment_status } from '@prisma/client';
 import { Transform } from 'class-transformer';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsDate,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -12,6 +14,11 @@ import {
 } from 'class-validator';
 
 export class TeamUnassignedShipmentsQueryDto {
+  @ApiPropertyOptional({ enum: ['CASH', 'TRANSFER'] })
+  @IsOptional()
+  @IsIn(['CASH', 'TRANSFER'])
+  paymentMethod?: 'CASH' | 'TRANSFER';
+
   @IsOptional()
   @IsInt()
   @Min(1)
@@ -34,6 +41,11 @@ export class TeamUnassignedShipmentsQueryDto {
 }
 
 export class TeamMyShipmentsQueryDto {
+  @ApiPropertyOptional({ enum: ['CASH', 'TRANSFER'] })
+  @IsOptional()
+  @IsIn(['CASH', 'TRANSFER'])
+  paymentMethod?: 'CASH' | 'TRANSFER';
+
   @IsOptional()
   @IsString()
   q?: string;

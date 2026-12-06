@@ -56,6 +56,9 @@ export class AdminOrdersService {
     if (query.paymentStatus) {
       where.payment_status = query.paymentStatus;
     }
+    if (query.paymentMethod) {
+      where.payment_method = query.paymentMethod === 'CASH' ? 'CASH' : { in: ['VIETQR', 'MANUAL_TRANSFER'] };
+    }
     if (query.fulfillmentType) {
       where.fulfillment_type = query.fulfillmentType;
     }

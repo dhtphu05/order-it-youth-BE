@@ -72,6 +72,12 @@ export class AdminOrdersController {
       'Filter by payment status (PENDING, SUCCESS, FAILED, REFUNDED).',
   })
   @ApiQuery({
+    name: 'paymentMethod',
+    required: false,
+    enum: ['CASH', 'TRANSFER'],
+    description: 'CASH means payment on receipt; TRANSFER includes VIETQR and MANUAL_TRANSFER.',
+  })
+  @ApiQuery({
     name: 'fulfillmentType',
     required: false,
     type: String,

@@ -118,6 +118,11 @@ export class TeamWarehouseSearchDto extends TeamWarehousePageDto {
 }
 
 export class TeamWarehouseOrdersQueryDto extends TeamWarehouseSearchDto {
+  @ApiPropertyOptional({ enum: ['CASH', 'TRANSFER'] })
+  @IsOptional()
+  @IsIn(['CASH', 'TRANSFER'])
+  paymentMethod?: 'CASH' | 'TRANSFER';
+
   @ApiPropertyOptional({ enum: warehousePhases })
   @IsOptional()
   @IsIn(warehousePhases)
@@ -136,6 +141,11 @@ export class TeamWarehouseOrdersQueryDto extends TeamWarehouseSearchDto {
 }
 
 export class TeamWarehouseMineQueryDto extends TeamWarehouseSearchDto {
+  @ApiPropertyOptional({ enum: ['CASH', 'TRANSFER'] })
+  @IsOptional()
+  @IsIn(['CASH', 'TRANSFER'])
+  paymentMethod?: 'CASH' | 'TRANSFER';
+
   @ApiPropertyOptional({ enum: mineFocusOptions, default: 'ALL' })
   @IsOptional()
   @IsIn(mineFocusOptions)

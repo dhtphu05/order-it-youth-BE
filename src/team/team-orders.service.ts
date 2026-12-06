@@ -77,6 +77,7 @@ export class TeamOrdersService {
       page = 1,
       limit = 30,
       paymentStatus,
+      paymentMethod,
       fulfillmentType,
       q,
       from,
@@ -100,6 +101,10 @@ export class TeamOrdersService {
 
     if (paymentStatus) {
       where.payment_status = paymentStatus;
+    }
+
+    if (paymentMethod) {
+      where.payment_method = paymentMethod === 'CASH' ? 'CASH' : { in: ['VIETQR', 'MANUAL_TRANSFER'] };
     }
 
     if (fulfillmentType) {

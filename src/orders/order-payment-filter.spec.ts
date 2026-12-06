@@ -35,6 +35,7 @@ function setup() {
     orders: store(),
     shipments: store(),
     warehouse_batch_orders: store(),
+    product_variants: store(),
     $transaction: jest.fn((operations) => Promise.all(operations)),
   };
   return {

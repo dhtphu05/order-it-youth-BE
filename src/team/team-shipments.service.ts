@@ -61,7 +61,7 @@ export class TeamShipmentsService {
     query: TeamUnassignedShipmentsQueryDto,
     isAdmin = false,
   ) {
-    const { page = 1, limit = 20, status, q } = query;
+    const { page = 1, limit = 20, status, q, paymentMethod } = query;
     const skip = (page - 1) * limit;
 
     if (teamIds.length === 0 && !isAdmin) {
@@ -86,6 +86,10 @@ export class TeamShipmentsService {
       ],
     };
 
+    if (paymentMethod) {
+      where.payment_method = paymentMethod === 'CASH' ? 'CASH' : { in: ['VIETQR', 'MANUAL_TRANSFER'] };
+    }
+
     if (q) {
       where.AND = [{ OR: [
         { code: { contains: q, mode: 'insensitive' } },
@@ -109,7 +113,7 @@ export class TeamShipmentsService {
   }
 
   async listMyShipments(userId: string, query: TeamMyShipmentsQueryDto, teamContext: TeamContext) {
-    const { page = 1, limit = 20, status, q } = query;
+    const { page = 1, limit = 20, status, q, paymentMethod } = query;
     const skip = (page - 1) * limit;
 
     const orderWhere: Prisma.ordersWhereInput = {
@@ -118,6 +122,10 @@ export class TeamShipmentsService {
       ...(!teamContext.isAdmin ? { team_id: { in: teamContext.teamIds } } : {}),
     };
     const where: Prisma.shipmentsWhereInput = { assigned_user_id: userId, order: orderWhere };
+
+    if (paymentMethod) {
+      orderWhere.payment_method = paymentMethod === 'CASH' ? 'CASH' : { in: ['VIETQR', 'MANUAL_TRANSFER'] };
+    }
 
     if (status) {
       where.status = status;

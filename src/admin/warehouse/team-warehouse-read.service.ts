@@ -318,6 +318,9 @@ export class TeamWarehouseReadService {
 
   orders(query: TeamWarehouseOrdersQueryDto, leaderId: string) {
     const filters = [searchBatchOrders(query.q), phaseFilter(query.phase)];
+    if (query.paymentMethod) {
+      filters.push({ order: { payment_method: query.paymentMethod === 'CASH' ? 'CASH' : { in: ['VIETQR', 'MANUAL_TRANSFER'] } } });
+    }
     if (query.pendingRecovery) {
       filters.push(cancelledOrder, { lines: { some: volunteerHolding } });
     }
@@ -388,9 +391,10 @@ export class TeamWarehouseReadService {
         ],
       };
     }
-    const where = {
+    const where: Prisma.ordersWhereInput = {
       team_id: query.teamId,
       deleted_at: null,
+      ...(query.paymentMethod && { payment_method: query.paymentMethod === 'CASH' ? 'CASH' : { in: ['VIETQR', 'MANUAL_TRANSFER'] } }),
       AND: [visibility, searchOrders(query.q)],
     };
     const [total, rows] = await Promise.all([
