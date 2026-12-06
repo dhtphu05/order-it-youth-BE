@@ -1024,6 +1024,54 @@
         ]
       }
     },
+    "/api/admin/statistics/items": {
+      "get": {
+        "operationId": "AdminStatisticsController_getItemSales",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Get paid and pending quantities by item",
+        "tags": [
+          "Admin Statistics"
+        ]
+      }
+    },
     "/api/admin/statistics/overall": {
       "get": {
         "operationId": "AdminStatisticsController_getOverallStats",
@@ -1852,6 +1900,35 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin – Team warehouse"
+        ]
+      }
+    },
+    "/api/admin/warehouse/team-flow/preview": {
+      "post": {
+        "operationId": "AdminTeamWarehouseController_preview",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminWarehousePreviewDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -5626,6 +5703,38 @@
         "required": [
           "reason"
         ]
+      },
+      "WarehousePreviewLeaderDto": {
+        "type": "object",
+        "properties": {
+          "teamId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "leaderId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "teamId",
+          "leaderId"
+        ]
+      },
+      "AdminWarehousePreviewDto": {
+        "type": "object",
+        "properties": {
+          "teamId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "leaders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehousePreviewLeaderDto"
+            }
+          }
+        }
       },
       "CreateTeamWarehouseBatchDto": {
         "type": "object",
