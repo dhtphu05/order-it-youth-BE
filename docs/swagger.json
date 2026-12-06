@@ -1356,7 +1356,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Paginated orders returned."
+            "description": "Paginated orders and totals for the complete filtered result returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderListResponseDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2445,7 +2452,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderListResponseDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2802,7 +2816,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderListResponseDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3621,7 +3642,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderListResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -3648,7 +3676,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderListResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -3876,7 +3911,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderListResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -5786,6 +5828,42 @@
             "readOnly": true
           }
         }
+      },
+      "OrderListResponseDto": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Number of orders matching all filters, before pagination."
+          },
+          "totalAmountVnd": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "description": "Sum of order grand totals in VND across the entire authorized filtered result. Zero for an empty result; null when legacy warehouse rows have no linked order amount. This is order value, independent of whether payment was collected."
+          },
+          "data": {
+            "description": "Current page of orders. Row shape is unchanged for each list endpoint.",
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "page": {
+            "type": "number",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "number",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "total",
+          "totalAmountVnd",
+          "data"
+        ]
       },
       "ProviderPayloadDto": {
         "type": "object",
