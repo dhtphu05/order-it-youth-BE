@@ -231,6 +231,84 @@
         ]
       }
     },
+    "/api/orders/{code}/payment-method": {
+      "get": {
+        "operationId": "OrderPaymentMethodController_get",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderPaymentMethodResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Orders"
+        ]
+      },
+      "patch": {
+        "operationId": "OrderPaymentMethodController_update",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeOrderPaymentMethodDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderPaymentMethodResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Orders"
+        ]
+      }
+    },
     "/api/payments/confirm": {
       "post": {
         "description": "Admin xác nhận thanh toán chuyển khoản cho một order dựa trên sao kê ngân hàng.",
@@ -5130,6 +5208,51 @@
           "amount_vnd",
           "transfer_content",
           "bank"
+        ]
+      },
+      "OrderPaymentMethodResponseDto": {
+        "type": "object",
+        "properties": {
+          "payment_method": {
+            "type": "string",
+            "enum": [
+              "VIETQR",
+              "CASH",
+              "MANUAL_TRANSFER"
+            ]
+          },
+          "can_edit": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "payment_method",
+          "can_edit"
+        ]
+      },
+      "ChangeOrderPaymentMethodDto": {
+        "type": "object",
+        "properties": {
+          "payment_method": {
+            "type": "string",
+            "enum": [
+              "CASH",
+              "VIETQR"
+            ],
+            "description": "Order preference only: CASH means payment on receipt by cash or transfer; VIETQR means advance transfer. Does not change the recorded payment channel or payment status."
+          },
+          "expected_payment_method": {
+            "type": "string",
+            "enum": [
+              "VIETQR",
+              "CASH",
+              "MANUAL_TRANSFER"
+            ]
+          }
+        },
+        "required": [
+          "payment_method",
+          "expected_payment_method"
         ]
       },
       "ConfirmPaymentDto": {
