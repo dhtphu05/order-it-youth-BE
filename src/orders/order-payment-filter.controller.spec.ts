@@ -76,8 +76,9 @@ describe('payment preference filters at HTTP boundaries', () => {
   describe.each(routes)('$route', ({ route, action }) => {
     it.each(['CASH', 'TRANSFER'])('forwards validated %s without dropping it under the whitelist', async (paymentMethod) => {
       if (route === '/api/admin/orders') prisma.users.findUnique.mockResolvedValue({ id: subject, role: 'ADMIN' });
-      await request(app.getHttpServer()).get(route).set('Authorization', authorization)
-        .query({ teamId, paymentMethod, page: '2', limit: '10' }).expect(200);
+      const response = await request(app.getHttpServer()).get(route).set('Authorization', authorization)
+        .query({ teamId, paymentMethod, page: '2', limit: '10' });
+      expect({ status: response.status, body: response.body, text: response.text, headers: response.headers }).toMatchObject({ status: 200 });
       expect(action).toHaveBeenCalledTimes(1);
       expect(action.mock.calls[0]).toEqual(expect.arrayContaining([
         expect.objectContaining({ paymentMethod, page: 2, limit: 10 }),
