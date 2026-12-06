@@ -59,12 +59,12 @@ describe('AdminOrdersService', () => {
     await expect(service.list({})).resolves.toMatchObject({ data: [order] });
     expect(mockPrismaService.orders.findMany).toHaveBeenCalledWith({
       where: { deleted_at: null },
-      include: {
+      include: expect.objectContaining({
         items: true,
         payments: true,
         shipment: true,
         team: { select: { id: true, code: true, name: true } },
-      },
+      }),
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       skip: 0,
       take: 20,

@@ -7,13 +7,28 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { TeamOrderListQueryDto } from './dto/team-order-list-query.dto';
 import { TeamOrderResponseDto } from './dto/team-order-response.dto';
+import {
+  describeOrderDelivery,
+  orderDeliveryWarehouseSelection,
+} from '../admin/warehouse/warehouse-legacy-policy';
+
+const teamOrderInclude = {
+  items: true,
+  shipment: true,
+  team: true,
+  payments: true,
+  warehouse_batch_order: { select: orderDeliveryWarehouseSelection },
+} satisfies Prisma.ordersInclude;
 
 @Injectable()
 export class TeamOrdersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private toOrderResponseDto(order: Prisma.ordersGetPayload<{ include: { items: true; team: true; shipment: true } }>): TeamOrderResponseDto {
+  private toOrderResponseDto(
+    order: Prisma.ordersGetPayload<{ include: typeof teamOrderInclude }>,
+  ): TeamOrderResponseDto {
     return {
+      ...describeOrderDelivery(order),
       code: order.code,
       created_by_user_id: order.created_by_user_id,
       full_name: order.full_name,
@@ -133,12 +148,7 @@ export class TeamOrdersService {
         where,
         skip,
         take: limit,
-        include: {
-          items: true,
-          payments: true,
-          shipment: true,
-          team: true,
-        },
+        include: teamOrderInclude,
         orderBy: {
           created_at: 'desc',
         },
@@ -157,13 +167,7 @@ export class TeamOrdersService {
   async getOrderForTeams(teamIds: string[], code: string, isAdmin?: boolean) {
     const order = await this.prisma.orders.findUnique({
       where: { code, deleted_at: null },
-      include: {
-        items: true,
-        payments: true,
-        shipment: true,
-        team: true,
-        warehouse_batch_order: { select: { batch: { select: { workflow_version: true } } } },
-      },
+      include: teamOrderInclude,
     });
 
     if (!order) {
@@ -174,9 +178,6 @@ export class TeamOrdersService {
       throw new ForbiddenException('ORDER_NOT_IN_TEAM');
     }
 
-    return {
-      ...this.toOrderResponseDto(order),
-      warehouse_workflow_version: order.warehouse_batch_order?.batch.workflow_version,
-    };
+    return this.toOrderResponseDto(order);
   }
 }

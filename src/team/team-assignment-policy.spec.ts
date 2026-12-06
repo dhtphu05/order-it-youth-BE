@@ -69,7 +69,7 @@ describe('assignment uses trusted ownership and preserves progress', () => {
 
   it.each(['SUCCESS', 'PENDING'])('reassigns a failed attempt to ready state with %s payment while preserving failure history', async (payment_status) => {
     const { service, database, order, shipment } = fixture();
-    database.orders.findUnique.mockResolvedValue({ ...order, payment_status, order_status: 'DELIVERY_FAILED', delivery_attempts: 2, delivery_failed_reason: 'Khách hẹn lại', shipment: { ...shipment, status: 'FAILED' } });
+    database.orders.findUnique.mockResolvedValue({ ...order, seller_name_snapshot: null, payment_status, order_status: 'DELIVERY_FAILED', delivery_attempts: 2, delivery_failed_reason: 'Khách hẹn lại', shipment: { ...shipment, status: 'FAILED' } });
     await expect(service.assignOrderToUserAsManager(staff, context, 'IT-1', { assigneeUserId: 'staff-3' })).resolves.toEqual({ ok: true });
     const orderData = database.orders.updateMany.mock.calls[0][0].data;
     expect(orderData.order_status).toBe(payment_status === 'SUCCESS' ? 'PAID' : 'CREATED');
@@ -209,7 +209,7 @@ describe('self-service assignment transitions', () => {
 
   it.each(['SUCCESS', 'PENDING'])('allows the current owner to retry their FAILED task with payment %s', async (payment_status) => {
     const { service, database, order, shipment } = fixture();
-    database.orders.findUnique.mockResolvedValue({ ...order, order_status: 'DELIVERY_FAILED', payment_status, shipment: { ...shipment, status: 'FAILED', assigned_user_id: staff.id } });
+    database.orders.findUnique.mockResolvedValue({ ...order, seller_name_snapshot: null, order_status: 'DELIVERY_FAILED', payment_status, shipment: { ...shipment, status: 'FAILED', assigned_user_id: staff.id } });
     await service.assignSelfToOrder(staff, context, 'IT-1');
     expect(database.orders.updateMany.mock.calls[0][0].data.order_status).toBe(payment_status === 'SUCCESS' ? 'PAID' : 'CREATED');
     expect(database.shipments.updateMany.mock.calls[0][0].data.status).toBe('ASSIGNED');
@@ -229,7 +229,7 @@ describe('self-service assignment transitions', () => {
   it('starts only the current assigned task and preserves the supplied pickup ETA', async () => {
     const { service, database, order, shipment } = fixture();
     const pickupEta = new Date('2026-12-04T08:00:00Z');
-    database.orders.findUnique.mockResolvedValue({ ...order, shipment: { ...shipment, status: 'ASSIGNED', assigned_user_id: staff.id } });
+    database.orders.findUnique.mockResolvedValue({ ...order, seller_name_snapshot: null, shipment: { ...shipment, status: 'ASSIGNED', assigned_user_id: staff.id } });
     await expect(service.startDelivery(staff, context, 'IT-1', { pickupEta })).resolves.toEqual({ ok: true });
     expect(database.shipments.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'IN_TRANSIT', pickup_eta: pickupEta } }));
     database.orders.findUnique.mockResolvedValue({ ...order, shipment: { ...shipment, status: 'PENDING', assigned_user_id: staff.id } });

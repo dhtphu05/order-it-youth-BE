@@ -16,7 +16,7 @@ const handedOverV1 = {
 };
 const waitingV2 = {
   batch_id: 'batch-2',
-  batch: { workflow_version: 2 },
+  batch: { workflow_version: 2, team_id: 'team-1' },
   status: 'HANDED_OVER',
   handed_over_at: new Date(),
   volunteer_handed_over_at: null,
@@ -44,7 +44,9 @@ function fixture(overrides: Record<string, unknown> = {}) {
     orders: {
       findUnique: jest.fn().mockResolvedValue(order),
       findMany: jest.fn().mockResolvedValue([order]),
-      aggregate: jest.fn().mockResolvedValue({ _count: 1, _sum: { grand_total_vnd: 100000 } }),
+      aggregate: jest
+        .fn()
+        .mockResolvedValue({ _count: 1, _sum: { grand_total_vnd: 100000 } }),
       update: jest.fn().mockResolvedValue(order),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
@@ -53,8 +55,11 @@ function fixture(overrides: Record<string, unknown> = {}) {
     },
     shipments: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     audit_logs: { create: jest.fn() },
-    $transaction: jest.fn(async (operation: ((tx: unknown) => unknown) | Promise<unknown>[]) =>
-      typeof operation === 'function' ? operation(db) : Promise.all(operation),
+    $transaction: jest.fn(
+      async (operation: ((tx: unknown) => unknown) | Promise<unknown>[]) =>
+        typeof operation === 'function'
+          ? operation(db)
+          : Promise.all(operation),
     ),
   };
   const prisma = db as unknown as PrismaService;
@@ -66,18 +71,24 @@ function fixture(overrides: Record<string, unknown> = {}) {
   };
 }
 
-const blocked = { response: expect.objectContaining({ error_code: 'WAREHOUSE_FLOW_REQUIRED' }) };
+const blocked = {
+  response: expect.objectContaining({ error_code: 'WAREHOUSE_FLOW_REQUIRED' }),
+};
 
 describe('legacy delivery gate for public volunteer orders', () => {
   it('rejects a direct TNV start for a public order whose warehouse handoff is missing', async () => {
     const { shipments, db } = fixture();
-    await expect(shipments.startDelivery(actor, team, publicOrder.code, {})).rejects.toMatchObject(blocked);
+    await expect(
+      shipments.startDelivery(actor, team, publicOrder.code, {}),
+    ).rejects.toMatchObject(blocked);
     expect(db.shipments.updateMany).not.toHaveBeenCalled();
   });
 
   it('keeps the same gate when an admin starts a paid public order outside the warehouse', async () => {
     const { adminOrders, db } = fixture();
-    await expect(adminOrders.startFulfilment(publicOrder.code, {})).rejects.toMatchObject(blocked);
+    await expect(
+      adminOrders.startFulfilment(publicOrder.code, {}),
+    ).rejects.toMatchObject(blocked);
     expect(db.orders.update).not.toHaveBeenCalled();
     expect(db.audit_logs.create).not.toHaveBeenCalled();
   });
@@ -87,7 +98,9 @@ describe('legacy delivery gate for public volunteer orders', () => {
       order_status: 'DELIVERY_FAILED',
       shipment: { ...publicOrder.shipment, status: 'IN_TRANSIT' },
     });
-    await expect(adminOrders.retryFulfilment(publicOrder.code, {})).rejects.toMatchObject(blocked);
+    await expect(
+      adminOrders.retryFulfilment(publicOrder.code, {}),
+    ).rejects.toMatchObject(blocked);
     expect(db.orders.update).not.toHaveBeenCalled();
   });
 
@@ -95,22 +108,38 @@ describe('legacy delivery gate for public volunteer orders', () => {
     const { shipments, db } = fixture({
       shipment: { ...publicOrder.shipment, status: 'IN_TRANSIT' },
     });
-    await expect(shipments.markDelivered(actor, team, publicOrder.code)).resolves.toEqual({ ok: true });
-    expect(db.shipments.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: 'DELIVERED' }),
-    }));
+    await expect(
+      shipments.markDelivered(actor, team, publicOrder.code),
+    ).resolves.toEqual({ ok: true });
+    expect(db.shipments.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'DELIVERED' }),
+      }),
+    );
   });
 
   it('permits starting a public v1 order with a recorded physical handoff', async () => {
     const { shipments } = fixture({ warehouse_batch_order: handedOverV1 });
-    await expect(shipments.startDelivery(actor, team, publicOrder.code, {})).resolves.toEqual({ ok: true });
+    await expect(
+      shipments.startDelivery(actor, team, publicOrder.code, {}),
+    ).resolves.toEqual({ ok: true });
   });
 
   it('keeps normal pre-warehouse assignment available for public orders', async () => {
     const { shipments } = fixture({
-      shipment: { ...publicOrder.shipment, status: 'PENDING', assigned_user_id: null },
+      shipment: {
+        ...publicOrder.shipment,
+        status: 'PENDING',
+        assigned_user_id: null,
+      },
     });
-    await expect(shipments.assignSelfToOrder(actor, { teamIds: [], rolesByTeam: {}, isAdmin: true }, publicOrder.code)).resolves.toEqual({ ok: true });
+    await expect(
+      shipments.assignSelfToOrder(
+        actor,
+        { teamIds: [], rolesByTeam: {}, isAdmin: true },
+        publicOrder.code,
+      ),
+    ).resolves.toEqual({ ok: true });
   });
 
   it('does not allow a legacy endpoint to deliver a V2 order even if old shipment is in flight', async () => {
@@ -118,7 +147,9 @@ describe('legacy delivery gate for public volunteer orders', () => {
       warehouse_batch_order: waitingV2,
       shipment: { ...publicOrder.shipment, status: 'IN_TRANSIT' },
     });
-    await expect(shipments.markDelivered(actor, team, publicOrder.code)).rejects.toMatchObject(blocked);
+    await expect(
+      shipments.markDelivered(actor, team, publicOrder.code),
+    ).rejects.toMatchObject(blocked);
     expect(db.shipments.updateMany).not.toHaveBeenCalled();
   });
 
@@ -127,17 +158,25 @@ describe('legacy delivery gate for public volunteer orders', () => {
       order_status: 'FULFILLING',
       shipment: { ...publicOrder.shipment, status: 'IN_TRANSIT' },
     });
-    await adminOrders.failFulfilment(publicOrder.code, { reason_code: 'OTHER' });
-    expect(db.shipments.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ order_id: publicOrder.id }),
-      data: expect.objectContaining({ status: 'FAILED' }),
-    }));
+    await adminOrders.failFulfilment(publicOrder.code, {
+      reason_code: 'OTHER',
+    });
+    expect(db.shipments.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ order_id: publicOrder.id }),
+        data: expect.objectContaining({ status: 'FAILED' }),
+      }),
+    );
   });
 
   it('keeps an active public admin delivery out of a new central-warehouse batch', () => {
-    expect(teamWarehouseCandidate('team-1').AND).toEqual(expect.arrayContaining([
-      expect.objectContaining({ NOT: expect.objectContaining({ order_status: 'FULFILLING' }) }),
-    ]));
+    expect(teamWarehouseCandidate('team-1').AND).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          NOT: expect.objectContaining({ order_status: 'FULFILLING' }),
+        }),
+      ]),
+    );
   });
 });
 
@@ -150,17 +189,67 @@ describe('independent delivery display for team and admin', () => {
       warehouse_phase: 'NOT_BATCHED',
       payment_status: 'SUCCESS',
     };
-    await expect(teamOrders.getOrderForTeams(['team-1'], publicOrder.code)).resolves.toMatchObject(display);
-    await expect(adminOrders.list({})).resolves.toMatchObject({ data: [display] });
+    await expect(
+      teamOrders.getOrderForTeams(['team-1'], publicOrder.code),
+    ).resolves.toMatchObject(display);
+    await expect(
+      adminOrders.list({ page: 1, limit: 20 }),
+    ).resolves.toMatchObject({ data: [display] });
+  });
+
+  it.each([
+    ['ASSIGNED', 2, 2, 'READY'],
+    ['IN_TRANSIT', 2, 2, 'IN_TRANSIT'],
+    ['ASSIGNED', 2, 1, 'WAITING_HANDOVER'],
+    ['ASSIGNED', 0, 0, 'WAITING_HANDOVER'],
+    ['PENDING', 2, 2, 'WAITING_HANDOVER'],
+  ])(
+    'projects shipment %s with %i goods ordered and %i handed over as %s',
+    async (shipStatus, quantity, handedOver, deliveryStatus) => {
+      const { teamOrders } = fixture({
+        shipment: { ...publicOrder.shipment, status: shipStatus },
+        warehouse_batch_order: {
+          ...waitingV2,
+          volunteer_id: actor.id,
+          volunteer_handed_over_at: new Date(),
+          lines: [{ quantity, volunteer_qty: handedOver }],
+        },
+      });
+      await expect(
+        teamOrders.getOrderForTeams(['team-1'], publicOrder.code),
+      ).resolves.toMatchObject({
+        delivery_status: deliveryStatus,
+        legacy_delivery_blocked: true,
+      });
+    },
+  );
+
+  it('displays an active V1 admin retry when the legacy shipment still records the prior failure', async () => {
+    const { teamOrders } = fixture({
+      order_status: 'FULFILLING',
+      shipment: { ...publicOrder.shipment, status: 'FAILED' },
+      warehouse_batch_order: handedOverV1,
+    });
+    await expect(
+      teamOrders.getOrderForTeams(['team-1'], publicOrder.code),
+    ).resolves.toMatchObject({
+      delivery_status: 'IN_TRANSIT',
+      legacy_delivery_blocked: false,
+    });
   });
 
   it('shows that TNV still holds the goods after a failed V2 delivery', async () => {
     const { teamOrders } = fixture({
       order_status: 'DELIVERY_FAILED',
       payment_status: 'PENDING',
-      warehouse_batch_order: { ...waitingV2, volunteer_handed_over_at: new Date() },
+      warehouse_batch_order: {
+        ...waitingV2,
+        volunteer_handed_over_at: new Date(),
+      },
     });
-    await expect(teamOrders.getOrderForTeams(['team-1'], publicOrder.code)).resolves.toMatchObject({
+    await expect(
+      teamOrders.getOrderForTeams(['team-1'], publicOrder.code),
+    ).resolves.toMatchObject({
       delivery_status: 'FAILED',
       warehouse_phase: 'AT_VOLUNTEER',
       warehouse_workflow_version: 2,

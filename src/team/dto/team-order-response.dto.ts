@@ -1,6 +1,8 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { shipment_status } from '@prisma/client';
 import { OrderResponseDto } from '../../orders/dto/order-response.dto';
+import { deliveryStatuses, type DeliveryStatus } from '../../admin/warehouse/warehouse-legacy-policy';
+import { warehousePhases, type WarehousePhase } from '../../admin/warehouse/team-warehouse-dto';
 
 class TeamOrderShipmentDto {
   @ApiPropertyOptional({ enum: shipment_status })
@@ -25,6 +27,18 @@ class TeamOrderShipmentDto {
 export class TeamOrderResponseDto extends OrderResponseDto {
   @ApiPropertyOptional()
   warehouse_workflow_version?: number;
+
+  @ApiPropertyOptional({ type: String, format: 'uuid' })
+  warehouse_batch_id?: string;
+
+  @ApiPropertyOptional({ enum: deliveryStatuses })
+  delivery_status?: DeliveryStatus;
+
+  @ApiPropertyOptional({ enum: warehousePhases, nullable: true })
+  warehouse_phase?: WarehousePhase | null;
+
+  @ApiPropertyOptional({ type: Boolean })
+  legacy_delivery_blocked?: boolean;
 
   @ApiPropertyOptional({ type: String, format: 'date-time' })
   created_at?: Date;

@@ -95,7 +95,7 @@ describe('TeamShipmentsService', () => {
     expect(prisma.shipments.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ assigned_user_id: 'shipper-1', order: expect.objectContaining({ team_id: { in: ['team-1'] }, OR: expect.arrayContaining([{ phone: { contains: '090', mode: 'insensitive' } }]) }) }),
       skip: 20,
-      include: { order: { include: { items: true, team: true } } },
+      include: { order: { include: expect.objectContaining({ items: true, team: true }) } },
     }));
   });
 

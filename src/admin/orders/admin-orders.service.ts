@@ -15,7 +15,13 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { OrdersService } from '../../orders/orders.service';
 import { TeamWarehouseCommands } from '../warehouse/team-warehouse-commands.service';
-import { assertLegacyFulfilment, teamWarehouseConflict } from '../warehouse/warehouse-legacy-policy';
+import {
+  assertLegacyFulfilment,
+  describeOrderDelivery,
+  isVolunteerSale,
+  orderDeliveryWarehouseSelection,
+  teamWarehouseConflict,
+} from '../warehouse/warehouse-legacy-policy';
 import { CheckoutOrderDto } from '../../orders/dto/checkout-order.dto';
 import {
   assertOrderNotDeleted,
@@ -35,6 +41,8 @@ import {
   AdminRetryFulfilmentDto,
   AdminStartFulfilmentDto,
 } from './dto/admin-fulfilment.dto';
+
+const warehouseOrderInclude = { warehouse_batch_order: { select: orderDeliveryWarehouseSelection } };
 
 @Injectable()
 export class AdminOrdersService {
@@ -85,7 +93,7 @@ export class AdminOrdersService {
       this.prisma.orders.aggregate({ where, _count: true, _sum: { grand_total_vnd: true } }),
       this.prisma.orders.findMany({
         where,
-        include: this.orderInclude(),
+        include: { ...this.orderInclude(), ...warehouseOrderInclude },
         orderBy: showDeleted
           ? [{ deleted_at: 'desc' }, { id: 'desc' }]
           : [{ created_at: 'desc' }, { id: 'desc' }],
@@ -94,7 +102,16 @@ export class AdminOrdersService {
       }),
     ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 
-    return { total: totals._count, totalAmountVnd: totals._sum.grand_total_vnd ?? 0, page, limit, data };
+    return {
+      total: totals._count,
+      totalAmountVnd: totals._sum.grand_total_vnd ?? 0,
+      page,
+      limit,
+      data: data.map(({ warehouse_batch_order, ...order }) => ({
+        ...order,
+        ...describeOrderDelivery(order, warehouse_batch_order),
+      })),
+    };
   }
 
   async getByCode(code: string) {
@@ -102,9 +119,7 @@ export class AdminOrdersService {
       where: { code },
       include: {
         ...this.orderInclude(),
-        warehouse_batch_order: {
-          select: { id: true, batch: { select: { workflow_version: true } } },
-        },
+        ...warehouseOrderInclude,
       },
     });
     if (!order) {
@@ -115,10 +130,7 @@ export class AdminOrdersService {
     return {
       ...detail,
       can_delete,
-      ...(warehouse_batch_order && {
-        warehouse_workflow_version:
-          warehouse_batch_order.batch.workflow_version,
-      }),
+      ...describeOrderDelivery(detail, warehouse_batch_order),
     };
   }
 
@@ -231,8 +243,10 @@ export class AdminOrdersService {
     );
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
-      assertOrderNotDeleted(await lockPaymentOrder(tx, order.id));
-      await assertLegacyFulfilment(tx, order.id);
+      const current = await lockPaymentOrder(tx, order.id);
+      assertOrderNotDeleted(current);
+      this.ensureTransition(current.order_status, [OrderStatus.PAID], OrderStatus.FULFILLING);
+      await assertLegacyFulfilment(tx, order.id, { order: current });
       const updated = await tx.orders.update({
         where: { id: order.id },
         data: { order_status: OrderStatus.FULFILLING },
@@ -269,15 +283,23 @@ export class AdminOrdersService {
     const now = new Date();
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
-      assertOrderNotDeleted(await lockPaymentOrder(tx, order.id));
-      await assertLegacyFulfilment(tx, order.id);
+      const current = await lockPaymentOrder(tx, order.id);
+      assertOrderNotDeleted(current);
+      this.ensureTransition(current.order_status, [OrderStatus.FULFILLING], OrderStatus.DELIVERY_FAILED);
+      await assertLegacyFulfilment(tx, order.id, { order: current, finishExistingAttempt: true });
+      if (isVolunteerSale(current)) {
+        await tx.shipments.updateMany({
+          where: { order_id: order.id, status: { not: 'DELIVERED' } },
+          data: { status: 'FAILED' },
+        });
+      }
       const updated = await tx.orders.update({
         where: { id: order.id },
         data: {
           order_status: OrderStatus.DELIVERY_FAILED,
           delivery_failed_at: now,
           delivery_failed_reason: dto.reason_code,
-          delivery_attempts: order.delivery_attempts + 1,
+          delivery_attempts: { increment: 1 },
         },
         include: this.orderInclude(),
       });
@@ -312,8 +334,10 @@ export class AdminOrdersService {
     );
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
-      assertOrderNotDeleted(await lockPaymentOrder(tx, order.id));
-      await assertLegacyFulfilment(tx, order.id);
+      const current = await lockPaymentOrder(tx, order.id);
+      assertOrderNotDeleted(current);
+      this.ensureTransition(current.order_status, [OrderStatus.DELIVERY_FAILED], OrderStatus.FULFILLING);
+      await assertLegacyFulfilment(tx, order.id, { order: current });
       const updated = await tx.orders.update({
         where: { id: order.id },
         data: { order_status: OrderStatus.FULFILLING },
@@ -355,8 +379,16 @@ export class AdminOrdersService {
     }
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
-      assertOrderNotDeleted(await lockPaymentOrder(tx, order.id));
-      await assertLegacyFulfilment(tx, order.id);
+      const current = await lockPaymentOrder(tx, order.id);
+      assertOrderNotDeleted(current);
+      this.ensureTransition(current.order_status, [OrderStatus.FULFILLING], OrderStatus.FULFILLED);
+      await assertLegacyFulfilment(tx, order.id, { order: current, finishExistingAttempt: true });
+      if (isVolunteerSale(current)) {
+        await tx.shipments.updateMany({
+          where: { order_id: order.id, status: { not: 'DELIVERED' } },
+          data: { status: 'DELIVERED', delivered_at: fulfilledAt },
+        });
+      }
       const updated = await tx.orders.update({
         where: { id: order.id },
         data: {

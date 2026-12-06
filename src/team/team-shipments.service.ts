@@ -1,4 +1,11 @@
-import { assertLegacyFulfilment, teamWarehouseOrderFilter } from '../admin/warehouse/warehouse-legacy-policy';
+import {
+  assertLegacyFulfilment,
+  describeOrderDelivery,
+  hasLegacyHandover,
+  isVolunteerSale,
+  orderDeliveryWarehouseSelection,
+  teamWarehouseOrderFilter,
+} from '../admin/warehouse/warehouse-legacy-policy';
 import {
   ConflictException,
   ForbiddenException,
@@ -16,6 +23,20 @@ import {
 } from './dto/team-shipments.dto';
 import { TeamContext } from 'src/common/interfaces/team-context.interface';
 
+const deliveryOrderInclude = {
+  shipment: true,
+  warehouse_batch_order: { select: orderDeliveryWarehouseSelection },
+} satisfies Prisma.ordersInclude;
+
+type DeliveryOrder = Prisma.ordersGetPayload<{ include: typeof deliveryOrderInclude }>;
+
+function legacyOrderView<T extends Omit<DeliveryOrder, 'shipment'>>(
+  { warehouse_batch_order, ...order }: T,
+  shipment: DeliveryOrder['shipment'],
+) {
+  return { ...order, ...describeOrderDelivery({ ...order, shipment }, warehouse_batch_order) };
+}
+
 @Injectable()
 export class TeamShipmentsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -28,7 +49,7 @@ export class TeamShipmentsService {
   ) {
     const order = await database.orders.findUnique({
       where: { code, deleted_at: null },
-      include: { shipment: true },
+      include: deliveryOrderInclude,
     });
 
     if (!order) {
@@ -41,6 +62,7 @@ export class TeamShipmentsService {
 
     let shipment = order.shipment;
     if (!shipment) {
+      if (userId) throw new ForbiddenException('NOT_ASSIGNED_TO_YOU');
       shipment = await database.shipments.create({
         data: {
           order_id: order.id,
@@ -104,12 +126,15 @@ export class TeamShipmentsService {
         where,
         skip,
         take: limit,
-        include: { shipment: true, items: true, team: true },
+        include: { ...deliveryOrderInclude, items: true, team: true },
         orderBy: { created_at: 'desc' },
       }),
     ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 
-    return { total: totals._count, totalAmountVnd: totals._sum.grand_total_vnd ?? 0, page, limit, data: orders };
+    return {
+      total: totals._count, totalAmountVnd: totals._sum.grand_total_vnd ?? 0, page, limit,
+      data: orders.map(order => legacyOrderView(order, order.shipment)),
+    };
   }
 
   async listMyShipments(userId: string, query: TeamMyShipmentsQueryDto, teamContext: TeamContext) {
@@ -145,12 +170,19 @@ export class TeamShipmentsService {
         where,
         skip,
         take: limit,
-        include: { order: { include: { items: true, team: true } } },
+        include: {
+          order: {
+            include: { items: true, team: true, warehouse_batch_order: deliveryOrderInclude.warehouse_batch_order },
+          },
+        },
         orderBy: { created_at: 'desc' },
       }),
     ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 
-    return { total: totals._count, totalAmountVnd: totals._sum.grand_total_vnd ?? 0, page, limit, data: shipments };
+    return {
+      total: totals._count, totalAmountVnd: totals._sum.grand_total_vnd ?? 0, page, limit,
+      data: shipments.map(({ order, ...shipment }) => ({ ...shipment, order: legacyOrderView(order, shipment) })),
+    };
   }
 
   private ensureMutable(order: { order_status: OrderStatus }, shipment: { status: shipment_status }) {
@@ -164,14 +196,17 @@ export class TeamShipmentsService {
   // the same order-first write order; the shipment predicate catches a handover race.
   private async lockShipmentState(
     database: Prisma.TransactionClient,
-    order: { id: string; team_id: string | null; order_status: OrderStatus; payment_status: payment_status },
+    order: DeliveryOrder,
     shipment: { id: string; assigned_user_id: string | null; status: shipment_status },
     orderData: Prisma.ordersUpdateManyMutationInput = {},
+    starting = false,
   ) {
     const updated = await database.orders.updateMany({
       where: {
         id: order.id,
         team_id: order.team_id,
+        deleted_at: null,
+        stock_restored_at: null,
         order_status: { notIn: [OrderStatus.FULFILLED, OrderStatus.CANCELLED] },
         shipment: { is: { id: shipment.id, assigned_user_id: shipment.assigned_user_id, status: shipment.status } },
         AND: [{ order_status: order.order_status }, { payment_status: order.payment_status }],
@@ -179,22 +214,28 @@ export class TeamShipmentsService {
       data: { ...orderData, updated_at: new Date() },
     });
     if (updated.count !== 1) throw new ConflictException('DELIVERY_STATE_CHANGED');
-    await assertLegacyFulfilment(database, order.id);
+    await assertLegacyFulfilment(database, order.id, starting ? { order } : undefined);
   }
 
   private async updateShipmentState(
     database: Prisma.TransactionClient,
-    order: { id: string; team_id: string | null; order_status: OrderStatus; payment_status: payment_status },
+    order: DeliveryOrder,
     shipment: { id: string; assigned_user_id: string | null; status: shipment_status },
     data: Prisma.shipmentsUncheckedUpdateManyInput,
     orderData: Prisma.ordersUpdateManyMutationInput = {},
+    starting = false,
   ) {
-    await this.lockShipmentState(database, order, shipment, orderData);
+    await this.lockShipmentState(database, order, shipment, orderData, starting);
     const updated = await database.shipments.updateMany({
       where: { id: shipment.id, order_id: order.id, assigned_user_id: shipment.assigned_user_id, status: shipment.status },
       data,
     });
     if (updated.count !== 1) throw new ConflictException('DELIVERY_STATE_CHANGED');
+  }
+
+  private mayResetFailedShipment(order: DeliveryOrder, status: shipment_status) {
+    return status === 'FAILED'
+      && (!isVolunteerSale(order) || hasLegacyHandover(order.warehouse_batch_order));
   }
 
   private async lockStaffAssignee(database: Prisma.TransactionClient, teamId: string, assigneeUserId: string) {
@@ -226,12 +267,13 @@ export class TeamShipmentsService {
         throw new ForbiddenException('ALREADY_ASSIGNED');
       }
       const assignee = teamContext.isAdmin ? user : await this.lockStaffAssignee(database, order.team_id!, user.id);
+      const resetFailed = this.mayResetFailedShipment(order, shipment.status);
       await this.updateShipmentState(database, order, shipment, {
         assigned_user_id: user.id,
         assigned_name: assignee.full_name,
         assigned_phone: assignee.phone,
-        status: (shipment.status === shipment_status.PENDING || shipment.status === shipment_status.FAILED) ? shipment_status.ASSIGNED : shipment.status,
-      }, shipment.status === shipment_status.FAILED ? { order_status: order.payment_status === 'SUCCESS' ? OrderStatus.PAID : OrderStatus.CREATED } : {});
+        status: shipment.status === shipment_status.PENDING || resetFailed ? shipment_status.ASSIGNED : shipment.status,
+      }, resetFailed ? { order_status: order.payment_status === 'SUCCESS' ? OrderStatus.PAID : OrderStatus.CREATED } : {});
     });
     return { ok: true };
   }
@@ -262,13 +304,14 @@ export class TeamShipmentsService {
         throw new ForbiddenException('CANNOT_REASSIGN_ORDER');
       }
       const assignee = await this.lockStaffAssignee(database, order.team_id!, dto.assigneeUserId);
+      const resetFailed = this.mayResetFailedShipment(order, shipment.status);
       await this.updateShipmentState(database, order, shipment, {
         assigned_user_id: dto.assigneeUserId,
         assigned_name: assignee.full_name,
         assigned_phone: assignee.phone,
-        status: (shipment.status === shipment_status.PENDING || shipment.status === shipment_status.FAILED) ? shipment_status.ASSIGNED : shipment.status,
+        status: shipment.status === shipment_status.PENDING || resetFailed ? shipment_status.ASSIGNED : shipment.status,
         ...(dto.pickupEta ? { pickup_eta: dto.pickupEta } : {}),
-      }, shipment.status === shipment_status.FAILED ? { order_status: order.payment_status === 'SUCCESS' ? OrderStatus.PAID : OrderStatus.CREATED } : {});
+      }, resetFailed ? { order_status: order.payment_status === 'SUCCESS' ? OrderStatus.PAID : OrderStatus.CREATED } : {});
     });
     return { ok: true };
   }
@@ -281,7 +324,7 @@ export class TeamShipmentsService {
       await this.updateShipmentState(database, order, shipment, {
         status: shipment_status.IN_TRANSIT,
         ...(dto.pickupEta ? { pickup_eta: dto.pickupEta } : {}),
-      });
+      }, {}, true);
     });
     return { ok: true };
   }
@@ -334,13 +377,16 @@ export class TeamShipmentsService {
         where: {
           id: order.id,
           team_id: order.team_id,
+          deleted_at: null,
+          stock_restored_at: null,
           order_status: { notIn: [OrderStatus.FULFILLED, OrderStatus.CANCELLED] },
+          AND: [{ order_status: order.order_status }],
           shipment: { is: { id: shipment.id, assigned_user_id: userId, status: shipment_status.IN_TRANSIT } },
         },
         data: orderData,
       });
       if (updatedOrder.count !== 1) throw new ConflictException('DELIVERY_STATE_CHANGED');
-      await assertLegacyFulfilment(database, order.id);
+      await assertLegacyFulfilment(database, order.id, { order, finishExistingAttempt: true });
 
       const updatedShipment = await database.shipments.updateMany({
         where: {

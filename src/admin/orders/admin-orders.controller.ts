@@ -12,11 +12,13 @@ import {
 import {
   ApiBearerAuth,
   ApiBody,
+  ApiExtraModels,
   ApiOperation,
   ApiParam,
   ApiQuery,
   ApiResponse,
   ApiTags,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import type { AuthenticatedUser } from '../../auth/authenticated-user';
@@ -38,8 +40,24 @@ import { OrderResponseDto } from '../../orders/dto/order-response.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { deliveryStatuses } from '../warehouse/warehouse-legacy-policy';
+import { warehousePhases } from '../warehouse/team-warehouse-dto';
+
+const orderDeliverySchema = {
+  type: 'object',
+  additionalProperties: true,
+  required: ['delivery_status', 'warehouse_phase', 'legacy_delivery_blocked'],
+  properties: {
+    delivery_status: { type: 'string', enum: [...deliveryStatuses] },
+    warehouse_phase: { type: 'string', enum: [...warehousePhases], nullable: true },
+    legacy_delivery_blocked: { type: 'boolean' },
+    warehouse_workflow_version: { type: 'integer' },
+    warehouse_batch_id: { type: 'string', format: 'uuid' },
+  },
+};
 
 @ApiTags('Admin – Orders')
+@ApiExtraModels(OrderListResponseDto)
 @ApiBearerAuth('admin-jwt')
 @Controller('admin/orders')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -103,7 +121,16 @@ export class AdminOrdersController {
     type: String,
     description: 'End date (ISO string).',
   })
-  @ApiResponse({ status: 200, description: 'Paginated orders and totals for the complete filtered result returned.', type: OrderListResponseDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated orders and totals for the complete filtered result.',
+    schema: {
+      allOf: [
+        { $ref: getSchemaPath(OrderListResponseDto) },
+        { type: 'object', properties: { data: { type: 'array', items: orderDeliverySchema } } },
+      ],
+    },
+  })
   list(@Query() query: AdminOrderListQueryDto) {
     return this.service.list(query);
   }
@@ -119,7 +146,7 @@ export class AdminOrdersController {
     type: String,
     description: 'Order code (e.g. OIY-2026-00045).',
   })
-  @ApiResponse({ status: 200, description: 'Order detail returned.' })
+  @ApiResponse({ status: 200, description: 'Order detail returned.', schema: orderDeliverySchema })
   @ApiResponse({ status: 404, description: 'Order not found.' })
   get(@Param('code') code: string) {
     return this.service.getByCode(code);

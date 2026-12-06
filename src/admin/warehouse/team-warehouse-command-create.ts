@@ -32,9 +32,27 @@ export function teamWarehouseCandidate(
     payment_status: { in: ['PENDING', 'SUCCESS'] },
     AND: [
       {
+        NOT: {
+          order_status: 'FULFILLING',
+          OR: [
+            { seller_name_snapshot: { not: null } },
+            { seller_user_id: { not: null } },
+          ],
+        },
+      },
+      {
         OR: [
           { shipment: null },
           { shipment: { status: { notIn: ['IN_TRANSIT', 'DELIVERED'] } } },
+          {
+            // Older admin failure handling left these shipments in transit.
+            order_status: 'DELIVERY_FAILED',
+            shipment: { status: 'IN_TRANSIT' },
+            OR: [
+              { seller_name_snapshot: { not: null } },
+              { seller_user_id: { not: null } },
+            ],
+          },
         ],
       },
       {
