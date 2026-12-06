@@ -2,10 +2,13 @@ import {
   OrderStatus,
   payment_status,
   Prisma,
+  shipment_status,
   warehouse_handover_status as Status,
 } from '@prisma/client';
+import { warehouseDeliveryAction } from './team-warehouse-delivery-state';
 import { paidRefusalPrefix } from './team-warehouse-stock';
 import type { WarehousePhase } from './team-warehouse-dto';
+import { describeOrderDelivery, type DeliveryStatus } from './warehouse-legacy-policy';
 
 export const warehouseVolunteerSelection = {
   seller_user_id: true,
@@ -26,16 +29,23 @@ type WarehouseVolunteerOrder = Prisma.ordersGetPayload<{
 
 export const linkedOrder = {
   ...warehouseVolunteerSelection,
+  shipment: {
+    select: { ...warehouseVolunteerSelection.shipment.select, status: true },
+  },
   id: true,
+  team_id: true,
   code: true,
   full_name: true,
   order_status: true,
   payment_status: true,
   payment_method: true,
   stock_restored_at: true,
+  deleted_at: true,
   grand_total_vnd: true,
   updated_at: true,
   fulfilled_at: true,
+  delivery_attempts: true,
+  delivery_failed_at: true,
   delivery_failed_reason: true,
   cancelled_at: true,
   cancelled_reason: true,
@@ -90,6 +100,7 @@ export const warehouseOrderSelection = {
   volunteer_name: true,
   payment_status: true,
   handed_over_at: true,
+  batch: { select: { workflow_version: true, team_id: true } },
   order: { select: linkedOrder },
   lines: { orderBy: [{ name: 'asc' }, { variant_id: 'asc' }] },
 } satisfies Prisma.warehouse_batch_ordersSelect;
@@ -229,7 +240,29 @@ function commonOrderView(order: LinkedOrder | null, phase: WarehousePhase) {
     phase,
     updatedAt: order?.updated_at.toISOString() ?? null,
     cancelledReason: order?.cancelled_reason ?? null,
+    deliveryAttempts: order?.delivery_attempts ?? 0,
+    deliveryFailedAt: order?.delivery_failed_at?.toISOString() ?? null,
+    deliveryFailedReason: readableDeliveryFailure(order?.delivery_failed_reason),
   };
+}
+
+function readableDeliveryFailure(reason: string | null | undefined) {
+  if (!reason) return null;
+  return reason.startsWith(paidRefusalPrefix)
+    ? reason.slice(paidRefusalPrefix.length)
+    : reason;
+}
+
+function warehouseDeliveryStatus(
+  order: LinkedOrder | null,
+  phase: WarehousePhase,
+  action: 'READY' | 'FAILED' | null,
+): DeliveryStatus {
+  if (phase === 'CANCELLED' || order?.deleted_at) return 'CANCELLED';
+  if (phase === 'DELIVERED' || order?.shipment?.status === shipment_status.DELIVERED) return 'DELIVERED';
+  if (order?.order_status === OrderStatus.DELIVERY_FAILED || order?.shipment?.status === shipment_status.FAILED) return 'FAILED';
+  if (action !== 'READY') return 'WAITING_HANDOVER';
+  return order?.shipment?.status === shipment_status.IN_TRANSIT ? 'IN_TRANSIT' : 'READY';
 }
 
 function mayConfirmPayment(
@@ -243,6 +276,7 @@ function mayConfirmPayment(
       order.order_status !== OrderStatus.CANCELLED &&
       order.grand_total_vnd > 0 &&
       !order.stock_restored_at &&
+      !order.deleted_at &&
       (order.seller_user_id ?? holderId) === actorId,
   );
 }
@@ -270,8 +304,17 @@ export function readWarehouseOrder(
   }));
   const hasVolunteerHoldings = items.some((item) => item.volunteerHeld > 0);
   const resolvedPaymentStatus = order?.payment_status ?? row.payment_status;
+  const holderAction =
+    row.batch?.workflow_version === 2 && row.batch.team_id && row.batch.team_id === order?.team_id
+      ? warehouseDeliveryAction(row, row.volunteer_id)
+      : null;
+  const actorAction = actorId === row.volunteer_id ? holderAction : null;
+  const deliveryStatus = warehouseDeliveryStatus(order, phase, holderAction);
+  const activeEscalation = deliveryStatus === 'FAILED' && phase === 'AT_VOLUNTEER'
+    && Boolean(order?.delivery_failed_reason?.startsWith(paidRefusalPrefix));
   return {
     ...commonOrderView(order, phase),
+    deliveryStatus,
     id: row.order_id ?? row.id,
     batchId: row.batch_id,
     code: row.code,
@@ -289,24 +332,21 @@ export function readWarehouseOrder(
       null,
     bombedAt: row.bombed_at?.toISOString() ?? null,
     canConfirmPayment: mayConfirmPayment(order, actorId, row.volunteer_id),
-    canDeliver: Boolean(
-      actorId &&
-        row.volunteer_id === actorId &&
-        phase === 'AT_VOLUNTEER' &&
-        hasVolunteerHoldings,
-    ),
+    canDeliver: actorAction === 'READY',
+    canReportDeliveryFailure: actorAction === 'READY',
+    canRetryDelivery: actorAction === 'FAILED',
+    canReportPaidRefusal: resolvedPaymentStatus === payment_status.SUCCESS
+      && holderAction !== null
+      && !activeEscalation,
     canCancelBomb: Boolean(
       order &&
         !order.stock_restored_at &&
+      !order.deleted_at &&
         phase !== 'CANCELLED' &&
         phase !== 'DELIVERED' &&
         resolvedPaymentStatus === payment_status.PENDING,
     ),
-    refusalReason:
-      phase === 'AT_VOLUNTEER' &&
-      order?.delivery_failed_reason?.startsWith(paidRefusalPrefix)
-        ? order.delivery_failed_reason.slice(paidRefusalPrefix.length)
-        : null,
+    refusalReason: activeEscalation ? readableDeliveryFailure(order?.delivery_failed_reason) : null,
     canRecover: phase === 'CANCELLED' && hasVolunteerHoldings,
     items,
   };
@@ -317,16 +357,19 @@ export function readUnbatchedOrder(
   legacyRecipient: { id: string | null; name: string | null } | null,
   items: WarehouseItem[],
   actorId: string,
+  warehouseRow?: Parameters<typeof describeOrderDelivery>[1],
 ) {
+  const progress = describeOrderDelivery(order, warehouseRow);
   const phase =
     order.order_status === OrderStatus.CANCELLED
       ? 'CANCELLED'
       : order.order_status === OrderStatus.FULFILLED
         ? 'DELIVERED'
-        : 'NOT_BATCHED';
+        : progress.warehouse_phase ?? 'NOT_BATCHED';
   const suggested = warehouseVolunteerIdentity(order);
   return {
     ...commonOrderView(order, phase),
+    deliveryStatus: progress.delivery_status,
     id: order.id,
     batchId: null,
     code: order.code,
@@ -346,6 +389,9 @@ export function readUnbatchedOrder(
       legacyRecipient?.id ?? null,
     ),
     canDeliver: false,
+    canReportDeliveryFailure: false,
+    canRetryDelivery: false,
+    canReportPaidRefusal: false,
     canCancelBomb: false,
     canRecover: false,
     items,

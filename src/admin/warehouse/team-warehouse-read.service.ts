@@ -7,11 +7,13 @@ import {
   OrderStatus,
   payment_status,
   Prisma,
+  shipment_status,
   user_role,
   warehouse_handover_status as Status,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { teamWarehouseCandidate } from './team-warehouse-command-create';
+import type { DeliveryHistoryDto } from './team-warehouse-delivery-history.dto';
 import type {
   AdminWarehouseBatchesQueryDto,
   AdminWarehousePreviewDto,
@@ -72,12 +74,45 @@ const volunteerHolding = {
   volunteer_qty: { gt: 0 },
 } satisfies Prisma.warehouse_order_linesWhereInput;
 
+const deliveryHistoryKind = {
+  TEAM_WAREHOUSE_DELIVERY_FAILED: 'FAILED',
+  TEAM_WAREHOUSE_DELIVERY_RETRY: 'RETRY',
+  TEAM_WAREHOUSE_PAID_REFUSAL: 'ESCALATED',
+} as const;
+
+type DeliveryHistoryScope = { teamId: string; actorId: string };
+
 function teamMemberScope(teamId?: string): Prisma.team_membersWhereInput {
   return {
     team_id: teamId,
     team: { is_active: true },
     user: { role: user_role.STAFF },
   };
+}
+
+function deliveryHistoryScope({ actorId, teamId }: DeliveryHistoryScope) {
+  const activeMember = { user_id: actorId, user: { role: user_role.STAFF } };
+  return {
+    batch: { ...v2, team_id: teamId },
+    order: {
+      is: {
+        team_id: teamId,
+        deleted_at: null,
+        team: {
+          is_active: true,
+          members: { some: { ...activeMember, role: { in: warehouseRoles } } },
+        },
+      },
+    },
+    OR: [
+      { volunteer_id: actorId },
+      { order: { OR: [{ seller_user_id: actorId }, { created_by_user_id: actorId }] } },
+      {
+        batch: { leader_id: actorId },
+        order: { team: { members: { some: { ...activeMember, role: managerRole } } } },
+      },
+    ],
+  } satisfies Prisma.warehouse_batch_ordersWhereInput;
 }
 
 function pageOf({ page, limit }: { page: number; limit: number }) {
@@ -339,6 +374,47 @@ export class TeamWarehouseReadService {
     });
   }
 
+  deliveryHistory(orderId: string, scope?: DeliveryHistoryScope): Promise<DeliveryHistoryDto> {
+    return this.prisma.$transaction(async (tx) => {
+      const row = await tx.warehouse_batch_orders.findFirst({
+        where: {
+          order_id: orderId,
+          ...(scope ? deliveryHistoryScope(scope) : { batch: v2 }),
+        },
+        select: { id: true },
+      });
+      if (!row) throw new NotFoundException('Không tìm thấy lịch sử giao hàng.');
+
+      const events = await tx.audit_logs.findMany({
+        where: { entity: 'ORDER', entity_id: orderId, action: { in: Object.keys(deliveryHistoryKind) } },
+        select: {
+          id: true,
+          action: true,
+          details: true,
+          created_at: true,
+          actor_user: { select: { full_name: true } },
+        },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        take: 50,
+      });
+
+      return {
+        data: events.toReversed().map(({ id, action, details, created_at, actor_user }) => {
+          const reason = details && typeof details === 'object' && !Array.isArray(details)
+            ? details.reason
+            : null;
+          return {
+            id,
+            kind: deliveryHistoryKind[action as keyof typeof deliveryHistoryKind],
+            reason: typeof reason === 'string' ? reason : null,
+            createdAt: created_at.toISOString(),
+            actorName: actor_user?.full_name ?? null,
+          };
+        }),
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
   private async listOrders(
     query: TeamWarehouseSearchDto,
     where: Prisma.warehouse_batch_ordersWhereInput,
@@ -373,10 +449,23 @@ export class TeamWarehouseReadService {
     };
     if (query.focus === 'DELIVERY') {
       visibility = {
-        ...currentOrder,
+        order_status: { notIn: [...pendingStates, OrderStatus.DELIVERY_FAILED] },
+        stock_restored_at: null,
+        shipment: { assigned_user_id: userId, status: { in: [shipment_status.ASSIGNED, shipment_status.IN_TRANSIT] } },
         warehouse_batch_order: {
           ...warehouseHolder.warehouse_batch_order,
-          lines: { some: volunteerHolding },
+          batch: { ...v2, team_id: query.teamId },
+          status: Status.HANDED_OVER,
+          volunteer_handed_over_at: { not: null },
+          customer_handed_over_at: null,
+          bombed_at: null,
+          lines: {
+            some: volunteerHolding,
+            every: {
+              quantity: { gt: 0 },
+              volunteer_qty: { equals: this.prisma.warehouse_order_lines.fields.quantity },
+            },
+          },
         },
       };
     }
@@ -414,10 +503,7 @@ export class TeamWarehouseReadService {
             },
           },
           warehouse_batch_order: {
-            select: {
-              ...warehouseOrderSelection,
-              batch: { select: { workflow_version: true } },
-            },
+            select: warehouseOrderSelection,
           },
         },
         orderBy: sortOrders,
@@ -478,7 +564,7 @@ export class TeamWarehouseReadService {
             customerReceived: 0,
           }),
         );
-        return readUnbatchedOrder(order, legacyRecipient, items, userId);
+        return readUnbatchedOrder(order, legacyRecipient, items, userId, row ?? undefined);
       }),
     };
   }

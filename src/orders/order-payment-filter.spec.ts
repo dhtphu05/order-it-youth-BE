@@ -35,6 +35,7 @@ function setup() {
     orders: store(),
     shipments: store(),
     warehouse_batch_orders: store(),
+    warehouse_order_lines: { fields: { quantity: Symbol('line quantity') } },
     product_variants: store(),
     $transaction: jest.fn((operations) => Promise.all(operations)),
   };
@@ -146,7 +147,7 @@ describe('unfiltered lists remain compatible', () => {
 
   it('keeps legacy warehouse rows visible without a payment method filter', async () => {
     const { prisma, warehouse } = setup();
-    await warehouse.orders({ teamId }, 'leader-id');
+    await warehouse.orders({ teamId, page: 1, limit: 10 }, 'leader-id');
     expect(prisma.warehouse_batch_orders.findMany.mock.calls[0][0].where.AND).toEqual([{}, {}]);
   });
 });
