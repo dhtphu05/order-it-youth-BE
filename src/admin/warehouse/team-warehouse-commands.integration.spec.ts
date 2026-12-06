@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { TeamOrderPaymentService } from '../../team/team-order-payment.service';
+import { TeamShipmentsService } from '../../team/team-shipments.service';
 import type { PrismaService } from '../../prisma/prisma.service';
+import { AdminStatisticsService } from '../statistics/admin-statistics.service';
 import { TeamWarehouseCommands } from './team-warehouse-commands.service';
 import { TeamWarehouseReadService } from './team-warehouse-read.service';
 
@@ -16,6 +18,120 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
   });
 
   afterAll(async () => prisma?.$disconnect());
+
+  it('counts nine shipped items in sales while excluding them from the next warehouse batch', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const [team, volunteer, product] = await Promise.all([
+      prisma.teams.create({
+        data: { name: 'Shipping test team', code: `shipping-${suffix}` },
+      }),
+      prisma.users.create({
+        data: {
+          full_name: 'Test volunteer',
+          email: `shipping-${suffix}@example.invalid`,
+          password_hash: 'integration-fixture',
+          role: 'STAFF',
+        },
+      }),
+      prisma.products.create({ data: { name: 'Shipping test item' } }),
+    ]);
+    const variant = await prisma.product_variants.create({
+      data: {
+        product_id: product.id,
+        sku: `shipping-${suffix}`,
+        stock: 10,
+        price_vnd: 10000,
+      },
+    });
+    await prisma.team_members.create({
+      data: { team_id: team.id, user_id: volunteer.id, role: 'STAFF' },
+    });
+    const paidOrders = await Promise.all(
+      [2, 1, 1, 1, 1, 2, 2, 1].map((quantity, index) =>
+        prisma.orders.create({
+          data: {
+            code: `${suffix}-shipping-${index}`,
+            team_id: team.id,
+            seller_user_id: volunteer.id,
+            quantity,
+            order_title: product.name,
+            full_name: 'Test customer',
+            phone: '0000000000',
+            fulfillment_type: 'DELIVERY',
+            payment_status: 'SUCCESS',
+            order_status: 'PAID',
+            grand_total_vnd: variant.price_vnd * quantity,
+            items: {
+              create: {
+                variant_id: variant.id,
+                title_snapshot: product.name,
+                quantity,
+              },
+            },
+            shipment: {
+              create: { status: 'ASSIGNED', assigned_user_id: volunteer.id },
+            },
+          },
+        }),
+      ),
+    );
+    const [waiting, ...shipping] = paidOrders;
+    const delivered = shipping[shipping.length - 1];
+    const database = prisma as PrismaService;
+    const reads = new TeamWarehouseReadService(database);
+    const deliveries = new TeamShipmentsService(database);
+    const stats = new AdminStatisticsService(database);
+    const teamContext = {
+      teamIds: [team.id],
+      rolesByTeam: { [team.id]: 'STAFF' },
+    };
+
+    await expect(reads.preview({ teamId: team.id })).resolves.toMatchObject({
+      totalOrders: 8,
+      items: [{ variantId: variant.id, quantity: 11, centralRequired: 11 }],
+    });
+    await Promise.all(
+      shipping.map(({ code }) =>
+        deliveries.startDelivery(volunteer, teamContext, code, {}),
+      ),
+    );
+    await deliveries.markDelivered(volunteer, teamContext, delivered.code);
+
+    const inTransit = await prisma.orders.findMany({
+      where: { team_id: team.id, shipment: { status: 'IN_TRANSIT' } },
+      select: { order_status: true, payment_status: true, quantity: true },
+    });
+    expect(inTransit).toHaveLength(6);
+    expect(inTransit.reduce((total, order) => total + order.quantity, 0)).toBe(
+      8,
+    );
+    expect(inTransit).toEqual(
+      inTransit.map(({ quantity }) => ({
+        order_status: 'PAID',
+        payment_status: 'SUCCESS',
+        quantity,
+      })),
+    );
+
+    const [candidatePage, preview, sales] = await Promise.all([
+      reads.candidates({ teamId: team.id, page: 1, limit: 20 }),
+      reads.preview({ teamId: team.id }),
+      stats.getItemSales({ teamId: team.id }),
+    ]);
+    expect(candidatePage).toMatchObject({
+      total: 1,
+      data: [{ id: waiting.id, paymentStatus: 'SUCCESS' }],
+    });
+    expect(preview).toMatchObject({
+      totalOrders: 1,
+      paidOrders: 1,
+      items: [{ variantId: variant.id, quantity: 2, centralRequired: 2 }],
+    });
+    expect(sales.items).toMatchObject([
+      { id: `variant:${variant.id}`, paidQuantity: 11, totalQuantity: 11 },
+    ]);
+    expect(sales.items[0].totalQuantity - preview.items[0].quantity).toBe(9);
+  }, 20000);
 
   it('balances stock through an old batch transfer, handovers, partial recovery, and next batch', async () => {
     const suffix = randomUUID().slice(0, 8);
