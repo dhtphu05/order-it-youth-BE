@@ -86,6 +86,19 @@ describe('team order payment confirmation', () => {
     expect(db.payments.create).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the transfer order preference when its seller confirms a cash receipt', async () => {
+    await expect(service.confirm('tnv', 'QRA123', { method: payment_method.CASH })).resolves.toEqual({ ok: true });
+    expect(db.payments.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ method: payment_method.CASH, amount_vnd: 41000 }),
+    });
+    const [{ data }] = db.orders.update.mock.calls[0];
+    expect(data.payment_method ?? order.payment_method).toEqual(payment_method.VIETQR);
+    expect(data).toMatchObject({
+      payment_status: payment_status.SUCCESS,
+      order_status: OrderStatus.FULFILLED,
+    });
+  });
+
   it('does not allow another member of the same team to confirm the seller’s order', async () => {
     await expect(service.confirm('other', 'QRA123', input)).rejects.toThrow();
     expect(db.payments.create).not.toHaveBeenCalled();
