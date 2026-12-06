@@ -16,6 +16,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
@@ -74,6 +75,31 @@ export class AdminWarehouseBatchesQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID()
   leaderId?: string;
+}
+
+class WarehousePreviewLeaderDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  teamId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  leaderId!: string;
+}
+
+export class AdminWarehousePreviewDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsUUID()
+  teamId?: string;
+
+  @ApiPropertyOptional({ type: [WarehousePreviewLeaderDto] })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsArray()
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => WarehousePreviewLeaderDto)
+  leaders?: WarehousePreviewLeaderDto[];
 }
 
 export class TeamWarehousePageDto extends PaginationQueryDto {

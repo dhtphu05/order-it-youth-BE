@@ -18,6 +18,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import {
   AdminWarehouseBatchesQueryDto,
+  AdminWarehousePreviewDto,
   AdminWarehouseStockOrdersQueryDto,
   AdminWarehouseStockQueryDto,
   CancelWarehouseBombDto,
@@ -55,6 +56,12 @@ export class AdminTeamWarehouseController {
   @Get('candidates')
   candidates(@Query() query: TeamWarehouseSearchDto) {
     return this.read.candidates(query);
+  }
+
+  @Post('preview')
+  @HttpCode(HttpStatus.OK)
+  preview(@Body() input: AdminWarehousePreviewDto) {
+    return this.read.preview(input);
   }
 
   @Get('batches')

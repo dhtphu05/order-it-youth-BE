@@ -14,6 +14,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { teamWarehouseCandidate } from './team-warehouse-command-create';
 import type {
   AdminWarehouseBatchesQueryDto,
+  AdminWarehousePreviewDto,
   TeamWarehouseMineQueryDto,
   TeamWarehouseOrdersQueryDto,
   TeamWarehouseSearchDto,
@@ -39,6 +40,10 @@ import {
   type WarehouseStockScope,
 } from './team-warehouse-read-stock';
 import { collectVariantIds, expandOrderItems } from './warehouse-pick-list';
+import {
+  readActiveWarehouseTeams,
+  readWarehousePreview,
+} from './team-warehouse-preview';
 
 const managerRole = 'MANAGER';
 const receiverRoles = ['STAFF', managerRole];
@@ -154,19 +159,7 @@ export class TeamWarehouseReadService {
   constructor(private readonly prisma: PrismaService) {}
 
   async options() {
-    const teams = await this.prisma.teams.findMany({
-      where: { is_active: true },
-      orderBy: [{ name: 'asc' }, { id: 'asc' }],
-      select: {
-        id: true,
-        name: true,
-        members: {
-          where: { role: managerRole, user: { role: user_role.STAFF } },
-          orderBy: [{ user: { full_name: 'asc' } }, { user_id: 'asc' }],
-          select: { user: { select: { id: true, full_name: true } } },
-        },
-      },
-    });
+    const teams = await readActiveWarehouseTeams(this.prisma);
     return {
       teams: teams.map((team) => ({
         id: team.id,
@@ -210,6 +203,13 @@ export class TeamWarehouseReadService {
       throw new ForbiddenException(
         'Bạn không có quyền truy cập kho của đội này.',
       );
+  }
+
+  preview(input: AdminWarehousePreviewDto) {
+    return this.prisma.$transaction(
+      (tx) => readWarehousePreview(tx, input),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   }
 
   async candidates(query: TeamWarehouseSearchDto) {

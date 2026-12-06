@@ -102,3 +102,31 @@ export function combinePickItems(items: PickItem[]): PickItem[] {
     (a, b) => a.name.localeCompare(b.name, 'vi') || a.key.localeCompare(b.key),
   );
 }
+
+export function resolveVariantPickLines(
+  items: PickItem[],
+  catalog: ReadonlyMap<string, ItemLabel>,
+) {
+  const lines: {
+    variant_id: string;
+    name: string;
+    sku: string;
+    quantity: number;
+  }[] = [];
+  for (const { key, name, sku, quantity } of items) {
+    const variantId = key.startsWith('variant:')
+      ? key.slice('variant:'.length)
+      : '';
+    if (
+      !catalog.has(variantId) ||
+      !sku ||
+      !Number.isInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 2147483647
+    ) {
+      return null;
+    }
+    lines.push({ variant_id: variantId, name, sku, quantity });
+  }
+  return lines;
+}

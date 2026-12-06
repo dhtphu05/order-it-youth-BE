@@ -8,7 +8,11 @@ import {
   lockWarehouseOrders,
   releaseCentralStock,
 } from './team-warehouse-stock';
-import { collectVariantIds, expandOrderItems } from './warehouse-pick-list';
+import {
+  collectVariantIds,
+  expandOrderItems,
+  resolveVariantPickLines,
+} from './warehouse-pick-list';
 
 export type CreateTeamWarehouseBatch = {
   name: string;
@@ -18,10 +22,11 @@ export type CreateTeamWarehouseBatch = {
 };
 
 export function teamWarehouseCandidate(
-  teamId: string,
+  teamId: string | string[],
 ): Prisma.ordersWhereInput {
   return {
-    team_id: teamId,
+    team_id: typeof teamId === 'string' ? teamId : { in: teamId },
+    deleted_at: null,
     order_status: { notIn: ['CANCELLED', 'FULFILLED'] },
     stock_restored_at: null,
     payment_status: { in: ['PENDING', 'SUCCESS'] },
@@ -110,33 +115,22 @@ export async function createTeamWarehouseBatch(
     const items = expandOrderItems(order.items, catalog);
     if (!items.length)
       throw new ConflictException(`Đơn ${order.code} không có món để soạn.`);
-    const lines = items.map((item) => {
-      const variantId = item.key.startsWith('variant:')
-        ? item.key.slice('variant:'.length)
-        : '';
-      if (
-        !catalog.has(variantId) ||
-        !item.sku ||
-        !Number.isInteger(item.quantity) ||
-        item.quantity < 1 ||
-        item.quantity > 2147483647
-      ) {
-        throw new ConflictException(
-          `Đơn ${order.code} có món chưa xác định được SKU và số lượng.`,
-        );
-      }
-      const current = available.get(variantId) ?? 0;
-      const allocation = allocationForLine(item.quantity, current);
+    const pickLines = resolveVariantPickLines(items, catalog);
+    if (!pickLines) {
+      throw new ConflictException(
+        `Đơn ${order.code} có món chưa xác định được SKU và số lượng.`,
+      );
+    }
+    const lines = pickLines.map((line) => {
+      const current = available.get(line.variant_id) ?? 0;
+      const allocation = allocationForLine(line.quantity, current);
       const used = allocation.team_allocated_qty;
-      available.set(variantId, current - used);
-      allocated.set(variantId, (allocated.get(variantId) ?? 0) + used);
-      return {
-        ...allocation,
-        variant_id: variantId,
-        name: item.name,
-        sku: item.sku,
-        quantity: item.quantity,
-      };
+      available.set(line.variant_id, current - used);
+      allocated.set(
+        line.variant_id,
+        (allocated.get(line.variant_id) ?? 0) + used,
+      );
+      return { ...line, ...allocation };
     });
     const legacy = order.warehouse_batch_order;
     if (legacy) {

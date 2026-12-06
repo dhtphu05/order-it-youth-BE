@@ -1,10 +1,100 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Prisma } from '@prisma/client';
+import type { AdminItemSalesQueryDto } from './admin-item-sales.dto';
+
+type ItemSalesRow = {
+  id: string;
+  kind: 'variant' | 'combo' | 'legacy';
+  name: string;
+  sku: string | null;
+  paidQuantity: bigint;
+  pendingQuantity: bigint;
+};
+
+const dayInMilliseconds = 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class AdminStatisticsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async getItemSales({ teamId, from, to }: AdminItemSalesQueryDto) {
+    if (Boolean(from) !== Boolean(to)) {
+      throw new BadRequestException(
+        'Vui lòng chọn đủ ngày bắt đầu và kết thúc.',
+      );
+    }
+    if (from && to && from > to) {
+      throw new BadRequestException(
+        'Ngày kết thúc phải từ ngày bắt đầu trở đi.',
+      );
+    }
+
+    const teamFilter = teamId
+      ? Prisma.sql`AND o.team_id = ${teamId}::uuid`
+      : Prisma.empty;
+    let dateFilter = Prisma.empty;
+    if (from && to) {
+      const start = new Date(`${from}T00:00:00+07:00`);
+      const end = new Date(
+        Date.parse(`${to}T00:00:00+07:00`) + dayInMilliseconds,
+      );
+      dateFilter = Prisma.sql`AND o.created_at >= ${start}::timestamptz AND o.created_at < ${end}::timestamptz`;
+    }
+
+    const itemCounts = this.prisma.$queryRaw<ItemSalesRow[]>(Prisma.sql`
+      WITH sales AS (
+        SELECT i.variant_id AS sold_variant_id,
+          CASE WHEN i.variant_id IS NULL THEN i.combo_id END AS sold_combo_id,
+          CASE WHEN i.variant_id IS NULL AND i.combo_id IS NULL THEN BTRIM(i.title_snapshot) END AS legacy_title,
+          COALESCE(SUM(i.quantity) FILTER (WHERE o.payment_status = 'SUCCESS'), 0) AS "paidQuantity",
+          COALESCE(SUM(i.quantity) FILTER (WHERE o.payment_status = 'PENDING'), 0) AS "pendingQuantity"
+        FROM order_items i
+        JOIN orders o ON o.id = i.order_id
+        WHERE o.deleted_at IS NULL
+          AND o.order_status <> 'CANCELLED'
+          AND o.payment_status IN ('SUCCESS', 'PENDING')
+          ${teamFilter}
+          ${dateFilter}
+        GROUP BY sold_variant_id, sold_combo_id, legacy_title
+      )
+      SELECT COALESCE('variant:' || s.sold_variant_id::text, 'combo:' || s.sold_combo_id::text, 'legacy:' || s.legacy_title) AS id,
+        CASE WHEN s.sold_variant_id IS NOT NULL THEN 'variant' WHEN s.sold_combo_id IS NOT NULL THEN 'combo' ELSE 'legacy' END AS kind,
+        COALESCE(
+          NULLIF(CONCAT_WS(' - ', p.name, NULLIF(BTRIM(v.option1), ''), NULLIF(BTRIM(v.option2), '')), ''),
+          c.name,
+          NULLIF(s.legacy_title, ''),
+          'Mặt hàng cũ'
+        ) AS name,
+        v.sku, s."paidQuantity", s."pendingQuantity"
+      FROM sales s
+      LEFT JOIN product_variants v ON v.id = s.sold_variant_id
+      LEFT JOIN products p ON p.id = v.product_id
+      LEFT JOIN combos c ON c.id = s.sold_combo_id
+      ORDER BY "paidQuantity" DESC, name, id
+    `);
+
+    const [rows, teams] = await Promise.all([
+      itemCounts,
+      this.prisma.teams.findMany({
+        select: { id: true, name: true, is_active: true },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      }),
+    ]);
+
+    return {
+      teams: teams.map(({ is_active, ...team }) => ({
+        ...team,
+        isActive: is_active,
+      })),
+      items: rows.map(({ paidQuantity, pendingQuantity, ...item }) => ({
+        ...item,
+        paidQuantity: Number(paidQuantity),
+        pendingQuantity: Number(pendingQuantity),
+        totalQuantity: Number(paidQuantity + pendingQuantity),
+      })),
+    };
+  }
 
   private buildDateFilter(from?: Date, to?: Date): Prisma.ordersWhereInput {
     const where: Prisma.ordersWhereInput = { deleted_at: null };
