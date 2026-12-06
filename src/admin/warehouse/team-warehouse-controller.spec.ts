@@ -22,7 +22,11 @@ const prisma = {
   team_members: { findFirst: jest.fn() },
   warehouse_batches: { findFirst: jest.fn() },
 };
-const commands = { adminDispatch: jest.fn() };
+const commands = {
+  adminDispatch: jest.fn(),
+  reportDeliveryFailure: jest.fn(),
+  retryDelivery: jest.fn(),
+};
 
 describe('team warehouse HTTP boundaries', () => {
   let app: INestApplication;
@@ -173,6 +177,64 @@ describe('team warehouse HTTP boundaries', () => {
           leader_id: subject,
         },
       }),
+    );
+  });
+
+  it('authenticates warehouse delivery reports and validates their reason and attempt', async () => {
+    commands.reportDeliveryFailure.mockResolvedValue({ ok: true });
+    const route = `/api/team/warehouse/orders/${orderId}/delivery-failed?teamId=${teamId}`;
+    const post = (body: object) =>
+      request(app.getHttpServer())
+        .post(route)
+        .set('Authorization', authorization)
+        .send(body);
+    await request(app.getHttpServer()).post(route).send({}).expect(401);
+    await post({
+      reason: 'Khách hẹn lại',
+      expectedDeliveryAttempts: -1,
+    }).expect(400);
+    await post({ reason: 'Khách hẹn lại' }).expect(400);
+    await post({ reason: '   ', expectedDeliveryAttempts: 0 }).expect(400);
+    await post({ reason: 'x'.repeat(501), expectedDeliveryAttempts: 0 }).expect(
+      400,
+    );
+    expect(commands.reportDeliveryFailure).not.toHaveBeenCalled();
+    await post({
+      reason: '  Khách hẹn lại  ',
+      expectedDeliveryAttempts: 0,
+    }).expect(200, { ok: true });
+    expect(commands.reportDeliveryFailure).toHaveBeenCalledWith(
+      subject,
+      teamId,
+      orderId,
+      {
+        reason: 'Khách hẹn lại',
+        expectedDeliveryAttempts: 0,
+      },
+    );
+  });
+
+  it('authenticates warehouse retry and rejects non-numeric or invalid attempts', async () => {
+    commands.retryDelivery.mockResolvedValue({ ok: true });
+    const route = `/api/team/warehouse/orders/${orderId}/retry-delivery?teamId=${teamId}`;
+    const post = (body: object) =>
+      request(app.getHttpServer())
+        .post(route)
+        .set('Authorization', authorization)
+        .send(body);
+    await request(app.getHttpServer())
+      .post(route)
+      .send({ expectedDeliveryAttempts: 1 })
+      .expect(401);
+    await post({ expectedDeliveryAttempts: '1' }).expect(400);
+    await post({ expectedDeliveryAttempts: 0.25 }).expect(400);
+    expect(commands.retryDelivery).not.toHaveBeenCalled();
+    await post({ expectedDeliveryAttempts: 1 }).expect(200, { ok: true });
+    expect(commands.retryDelivery).toHaveBeenCalledWith(
+      subject,
+      teamId,
+      orderId,
+      1,
     );
   });
 });
