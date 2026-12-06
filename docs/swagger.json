@@ -1126,6 +1126,19 @@
         "operationId": "AdminOrdersController_list",
         "parameters": [
           {
+            "name": "visibility",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "active",
+              "type": "string",
+              "enum": [
+                "active",
+                "deleted"
+              ]
+            }
+          },
+          {
             "name": "paymentStatus",
             "required": false,
             "in": "query",
@@ -1644,7 +1657,7 @@
     },
     "/api/admin/orders/{id}": {
       "delete": {
-        "description": "Permanently delete an order and its associated data (items, payments, shipments).",
+        "description": "Remove an unused order from active work and keep its history.",
         "operationId": "AdminOrdersController_delete",
         "parameters": [
           {
@@ -1663,6 +1676,16 @@
           },
           "404": {
             "description": "Order not found."
+          },
+          "409": {
+            "description": "The current order state cannot be deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1670,7 +1693,7 @@
             "admin-jwt": []
           }
         ],
-        "summary": "Delete order",
+        "summary": "Archive an eligible order",
         "tags": [
           "Admin – Orders"
         ]
@@ -2637,6 +2660,191 @@
         ]
       }
     },
+    "/api/team/warehouse/preparation/orders": {
+      "get": {
+        "operationId": "OrderPreparationController_orders",
+        "parameters": [
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 120,
+              "type": "string"
+            }
+          },
+          {
+            "name": "volunteerId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "orderStatus",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "CREATED",
+                "PAID",
+                "FULFILLING",
+                "DELIVERY_FAILED"
+              ]
+            }
+          },
+          {
+            "name": "paymentStatus",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "SUCCESS"
+              ]
+            }
+          },
+          {
+            "name": "paymentMethod",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "CASH",
+                "TRANSFER"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "name": "variantId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchState",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "ALL",
+              "type": "string",
+              "enum": [
+                "ALL",
+                "UNBATCHED",
+                "BATCHED"
+              ]
+            }
+          },
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Object"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderPreparationOrdersResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Team – Order preparation"
+        ]
+      }
+    },
+    "/api/team/warehouse/preparation/summary": {
+      "post": {
+        "operationId": "OrderPreparationController_summary",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderPreparationSummaryDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read-only aggregation; no order, stock or payment changes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderPreparationSummaryResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Team – Order preparation"
+        ]
+      }
+    },
     "/api/admin/teams": {
       "get": {
         "description": "Paginated list of teams with optional keyword search and isActive filter.",
@@ -3448,27 +3656,6 @@
     "/api/team/orders/{code}": {
       "get": {
         "operationId": "TeamOrdersController_getOrder",
-        "parameters": [
-          {
-            "name": "code",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "TeamOrders"
-        ]
-      },
-      "delete": {
-        "operationId": "TeamOrdersController_deleteOrder",
         "parameters": [
           {
             "name": "code",
@@ -5628,6 +5815,284 @@
         },
         "required": [
           "requestId",
+          "items"
+        ]
+      },
+      "Object": {
+        "type": "object",
+        "properties": {}
+      },
+      "OrderPreparationItemDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string",
+            "nullable": true
+          },
+          "quantity": {
+            "type": "number"
+          },
+          "variantId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "isUnresolvedCombo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "sku",
+          "quantity",
+          "variantId",
+          "isUnresolvedCombo"
+        ]
+      },
+      "OrderPreparationOrderDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string"
+          },
+          "customerName": {
+            "type": "string"
+          },
+          "volunteerName": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "orderStatus": {
+            "type": "string",
+            "enum": [
+              "CREATED",
+              "PAID",
+              "FULFILLING",
+              "DELIVERY_FAILED"
+            ]
+          },
+          "paymentStatus": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "SUCCESS"
+            ]
+          },
+          "paymentMethod": {
+            "type": "string",
+            "enum": [
+              "CASH",
+              "VIETQR",
+              "MANUAL_TRANSFER"
+            ]
+          },
+          "amountVnd": {
+            "type": "number"
+          },
+          "batched": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderPreparationItemDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "customerName",
+          "volunteerName",
+          "createdAt",
+          "orderStatus",
+          "paymentStatus",
+          "paymentMethod",
+          "amountVnd",
+          "batched",
+          "items"
+        ]
+      },
+      "OrderPreparationOrdersResponseDto": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderPreparationOrderDto"
+            }
+          },
+          "total": {
+            "type": "number"
+          },
+          "page": {
+            "type": "number"
+          },
+          "limit": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "limit"
+        ]
+      },
+      "OrderPreparationFiltersDto": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "volunteerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderStatus": {
+            "type": "string",
+            "enum": [
+              "CREATED",
+              "PAID",
+              "FULFILLING",
+              "DELIVERY_FAILED"
+            ]
+          },
+          "paymentStatus": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "SUCCESS"
+            ]
+          },
+          "paymentMethod": {
+            "type": "string",
+            "enum": [
+              "CASH",
+              "TRANSFER"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "variantId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "batchState": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "UNBATCHED",
+              "BATCHED"
+            ],
+            "default": "ALL"
+          }
+        }
+      },
+      "OrderPreparationSelectionDto": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "EXPLICIT",
+              "ALL"
+            ]
+          },
+          "orderIds": {
+            "maxItems": 5000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "excludedOrderIds": {
+            "maxItems": 5000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "OrderPreparationSummaryDto": {
+        "type": "object",
+        "properties": {
+          "teamId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/OrderPreparationFiltersDto"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/OrderPreparationSelectionDto"
+          }
+        },
+        "required": [
+          "teamId",
+          "filters",
+          "selection"
+        ]
+      },
+      "OrderPreparationSummaryResponseDto": {
+        "type": "object",
+        "properties": {
+          "orderCount": {
+            "type": "number"
+          },
+          "totalAmountVnd": {
+            "type": "number"
+          },
+          "totalQuantity": {
+            "type": "number"
+          },
+          "productCount": {
+            "type": "number"
+          },
+          "unresolvedComboCount": {
+            "type": "number"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderPreparationItemDto"
+            }
+          }
+        },
+        "required": [
+          "orderCount",
+          "totalAmountVnd",
+          "totalQuantity",
+          "productCount",
+          "unresolvedComboCount",
           "items"
         ]
       },
