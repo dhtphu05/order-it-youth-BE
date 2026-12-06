@@ -7,9 +7,17 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { AdminStatisticsService } from './admin-statistics.service';
+import { Roles } from 'src/common/decorators/roles.decorator';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { RolesGuard } from 'src/common/guards/roles.guard';
 import { user_role } from '@prisma/client';
-import { ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiBearerAuth,
+  ApiOperation,
+  ApiQuery,
+} from '@nestjs/swagger';
+import { AdminItemSalesQueryDto } from './admin-item-sales.dto';
 
 @ApiTags('Admin Statistics')
 @Controller('admin/statistics')
@@ -22,6 +30,15 @@ export class AdminStatisticsController {
     if (user?.role !== user_role.ADMIN) {
       throw new ForbiddenException('Access denied. Admin only.');
     }
+  }
+
+  @Get('items')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN')
+  @ApiBearerAuth('admin-jwt')
+  @ApiOperation({ summary: 'Get paid and pending quantities by item' })
+  getItemSales(@Query() query: AdminItemSalesQueryDto) {
+    return this.statisticsService.getItemSales(query);
   }
 
   @Get('overall')

@@ -17,6 +17,7 @@ const orderId = '5d8f1b81-3ce1-453c-b1c5-bf831933ec93';
 const testSecret = 'team-warehouse-synthetic-test-secret';
 
 const prisma = {
+  $transaction: jest.fn(),
   users: { findUnique: jest.fn() },
   team_members: { findFirst: jest.fn() },
   warehouse_batches: { findFirst: jest.fn() },
@@ -88,6 +89,50 @@ describe('team warehouse HTTP boundaries', () => {
     expect(commands.adminDispatch).toHaveBeenCalledWith(subject, batchId, {
       action: 'DISPATCH',
       orderIds: [orderId],
+    });
+  });
+
+  it('blocks anonymous users and stale admin claims from warehouse previews', async () => {
+    const route = '/api/admin/warehouse/team-flow/preview';
+    await request(app.getHttpServer()).post(route).send({}).expect(401);
+    await request(app.getHttpServer())
+      .post(route)
+      .set('Authorization', authorization)
+      .send({})
+      .expect(403);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('validates the preview scope and opens a consistent read for admins', async () => {
+    prisma.users.findUnique.mockResolvedValue({ id: subject, role: 'ADMIN' });
+    const route = '/api/admin/warehouse/team-flow/preview';
+    const post = (body: object) =>
+      request(app.getHttpServer())
+        .post(route)
+        .set('Authorization', authorization)
+        .send(body);
+    await post({ teamId: 'wrong-id' }).expect(400);
+    await post({ leaders: [{ teamId, leaderId: 'wrong-id' }] }).expect(400);
+    await post({ leaders: [[{ teamId, leaderId: subject }]] }).expect(400);
+    await post({ leaders: [null] }).expect(400);
+    await post({ leaders: null }).expect(400);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+
+    const result = {
+      computedAt: '2026-12-06T02:00:00.000Z',
+      totalOrders: 0,
+      paidOrders: 0,
+      pendingOrders: 0,
+      items: [],
+      teams: [],
+    };
+    prisma.$transaction.mockResolvedValue(result);
+    await post({ teamId, leaders: [{ teamId, leaderId: subject }] }).expect(
+      200,
+      result,
+    );
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: 'RepeatableRead',
     });
   });
 

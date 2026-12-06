@@ -207,6 +207,39 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
       leaderId: leader.id,
       orderIds: [next.id],
     };
+    await prisma.orders.create({
+      data: {
+        code: `${suffix}-archived`,
+        team_id: team.id,
+        order_title: 'Testing book',
+        full_name: 'Test customer',
+        phone: '0000000001',
+        deleted_at: new Date(),
+      },
+    });
+    const preview = await reads.preview({
+      teamId: team.id,
+      leaders: [{ teamId: team.id, leaderId: leader.id }],
+    });
+    expect(preview).toMatchObject({
+      totalOrders: 1,
+      pendingOrders: 1,
+      items: [
+        {
+          variantId: variant.id,
+          quantity: 4,
+          teamSupply: 2,
+          centralRequired: 2,
+        },
+      ],
+      teams: [{ teamId: team.id, invalidOrderCodes: [] }],
+    });
+    expect(await stock()).toBe(91);
+    expect(
+      (await reads.stock({ teamId: team.id, leaderId: leader.id })).data[0]
+        .available,
+    ).toBe(2);
+
     const [reuse, replay] = await Promise.all([
       orders.create(admin.id, nextInput),
       orders.create(admin.id, nextInput),
@@ -217,6 +250,9 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
       leader_qty: 2,
       team_allocated_qty: 2,
     });
+    const batchPick = (await reads.batch(reuse.id)).pickList;
+    expect(batchPick).toMatchObject(preview.items);
+    expect((await reads.preview({ teamId: team.id })).totalOrders).toBe(0);
     expect(await stock()).toBe(93);
     await orders.adminDispatch(admin.id, reuse.id, {
       orderIds: [next.id],
