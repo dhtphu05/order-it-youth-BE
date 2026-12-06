@@ -11,7 +11,6 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
-import { OrderListResponseDto } from '../../common/dto/order-list-response.dto';
 import type { AuthenticatedUser } from '../../auth/authenticated-user';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -42,6 +41,10 @@ import {
 } from './team-warehouse-dto';
 import { TeamWarehouseCommands } from './team-warehouse-commands.service';
 import { DeliveryHistoryDto } from './team-warehouse-delivery-history.dto';
+import {
+  WarehouseBatchDetailDto,
+  WarehouseOrderListDto,
+} from './team-warehouse-read-response.dto';
 import { TeamWarehouseReadService } from './team-warehouse-read.service';
 
 @ApiTags('Admin – Team warehouse')
@@ -85,6 +88,7 @@ export class AdminTeamWarehouseController {
   }
 
   @Get('batches/:id')
+  @ApiOkResponse({ type: WarehouseBatchDetailDto })
   batch(@Param('id', ParseUUIDPipe) id: string) {
     return this.read.batch(id);
   }
@@ -151,6 +155,7 @@ export class TeamWarehouseController {
   }
 
   @Get('batches/:id')
+  @ApiOkResponse({ type: WarehouseBatchDetailDto })
   async batch(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
@@ -161,7 +166,7 @@ export class TeamWarehouseController {
   }
 
   @Get('orders')
-  @ApiOkResponse({ type: OrderListResponseDto })
+  @ApiOkResponse({ type: WarehouseOrderListDto })
   async orders(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: TeamWarehouseOrdersQueryDto,
@@ -248,7 +253,7 @@ export class TeamWarehouseController {
   }
 
   @Get('mine')
-  @ApiOkResponse({ type: OrderListResponseDto })
+  @ApiOkResponse({ type: WarehouseOrderListDto })
   async mine(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: TeamWarehouseMineQueryDto,

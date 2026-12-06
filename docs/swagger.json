@@ -1356,11 +1356,69 @@
         ],
         "responses": {
           "200": {
-            "description": "Paginated orders and totals for the complete filtered result returned.",
+            "description": "Paginated orders and totals for the complete filtered result.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OrderListResponseDto"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OrderListResponseDto"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "required": [
+                              "delivery_status",
+                              "warehouse_phase",
+                              "legacy_delivery_blocked"
+                            ],
+                            "properties": {
+                              "delivery_status": {
+                                "type": "string",
+                                "enum": [
+                                  "WAITING_HANDOVER",
+                                  "UNASSIGNED",
+                                  "READY",
+                                  "IN_TRANSIT",
+                                  "FAILED",
+                                  "DELIVERED",
+                                  "CANCELLED"
+                                ]
+                              },
+                              "warehouse_phase": {
+                                "type": "string",
+                                "enum": [
+                                  "AT_CENTRAL",
+                                  "NEEDS_STOCK",
+                                  "AT_LEADER",
+                                  "AT_VOLUNTEER",
+                                  "DELIVERED",
+                                  "CANCELLED",
+                                  "NOT_BATCHED"
+                                ],
+                                "nullable": true
+                              },
+                              "legacy_delivery_blocked": {
+                                "type": "boolean"
+                              },
+                              "warehouse_workflow_version": {
+                                "type": "integer"
+                              },
+                              "warehouse_batch_id": {
+                                "type": "string",
+                                "format": "uuid"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -1394,7 +1452,57 @@
         ],
         "responses": {
           "200": {
-            "description": "Order detail returned."
+            "description": "Order detail returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "required": [
+                    "delivery_status",
+                    "warehouse_phase",
+                    "legacy_delivery_blocked"
+                  ],
+                  "properties": {
+                    "delivery_status": {
+                      "type": "string",
+                      "enum": [
+                        "WAITING_HANDOVER",
+                        "UNASSIGNED",
+                        "READY",
+                        "IN_TRANSIT",
+                        "FAILED",
+                        "DELIVERED",
+                        "CANCELLED"
+                      ]
+                    },
+                    "warehouse_phase": {
+                      "type": "string",
+                      "enum": [
+                        "AT_CENTRAL",
+                        "NEEDS_STOCK",
+                        "AT_LEADER",
+                        "AT_VOLUNTEER",
+                        "DELIVERED",
+                        "CANCELLED",
+                        "NOT_BATCHED"
+                      ],
+                      "nullable": true
+                    },
+                    "legacy_delivery_blocked": {
+                      "type": "boolean"
+                    },
+                    "warehouse_workflow_version": {
+                      "type": "integer"
+                    },
+                    "warehouse_batch_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
           },
           "404": {
             "description": "Order not found."
@@ -2122,7 +2230,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseBatchDetailDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2267,6 +2382,41 @@
         ]
       }
     },
+    "/api/admin/warehouse/team-flow/orders/{id}/delivery-history": {
+      "get": {
+        "operationId": "AdminTeamWarehouseController_deliveryHistory",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryHistoryDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin – Team warehouse"
+        ]
+      }
+    },
     "/api/admin/warehouse/team-flow/stock/settle": {
       "post": {
         "operationId": "AdminTeamWarehouseController_settle",
@@ -2368,7 +2518,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseBatchDetailDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2456,7 +2613,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OrderListResponseDto"
+                  "$ref": "#/components/schemas/WarehouseOrderListDto"
                 }
               }
             }
@@ -2698,7 +2855,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CancelWarehouseBombDto"
+                "$ref": "#/components/schemas/ReportWarehousePaidRefusalDto"
               }
             }
           }
@@ -2820,7 +2977,51 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OrderListResponseDto"
+                  "$ref": "#/components/schemas/WarehouseOrderListDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Team – Warehouse"
+        ]
+      }
+    },
+    "/api/team/warehouse/orders/{id}/delivery-history": {
+      "get": {
+        "operationId": "TeamWarehouseController_deliveryHistory",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryHistoryDto"
                 }
               }
             }
@@ -2858,9 +3059,134 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmWarehouseDeliveryDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseDeliveryResultDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Team – Warehouse"
+        ]
+      }
+    },
+    "/api/team/warehouse/orders/{id}/delivery-failed": {
+      "post": {
+        "operationId": "TeamWarehouseController_reportDeliveryFailure",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportWarehouseDeliveryFailureDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseDeliveryResultDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Team – Warehouse"
+        ]
+      }
+    },
+    "/api/team/warehouse/orders/{id}/retry-delivery": {
+      "post": {
+        "operationId": "TeamWarehouseController_retryDelivery",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WarehouseDeliveryAttemptDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseDeliveryResultDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -6044,6 +6370,398 @@
           "leaderId"
         ]
       },
+      "WarehouseOrderItemDto": {
+        "type": "object",
+        "properties": {
+          "variantId": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string",
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "teamSupply": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "centralRemaining": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "leaderHeld": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "volunteerHeld": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recoverableQty": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recoveredGood": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recoveredDamaged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "customerReceived": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "variantId",
+          "sku",
+          "name",
+          "quantity",
+          "teamSupply",
+          "centralRemaining",
+          "leaderHeld",
+          "volunteerHeld",
+          "recoverableQty",
+          "recoveredGood",
+          "recoveredDamaged",
+          "customerReceived"
+        ]
+      },
+      "WarehouseOrderDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "batchId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "code": {
+            "type": "string"
+          },
+          "customerName": {
+            "type": "string"
+          },
+          "amountVnd": {
+            "type": "integer",
+            "nullable": true
+          },
+          "paymentMethod": {
+            "type": "string",
+            "enum": [
+              "VIETQR",
+              "CASH",
+              "MANUAL_TRANSFER"
+            ],
+            "nullable": true
+          },
+          "paymentStatus": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "SUCCESS",
+              "FAILED",
+              "REFUNDED"
+            ]
+          },
+          "paymentSource": {
+            "type": "string",
+            "enum": [
+              "VOLUNTEER_CONFIRMATION"
+            ]
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "AT_CENTRAL",
+              "NEEDS_STOCK",
+              "AT_LEADER",
+              "AT_VOLUNTEER",
+              "DELIVERED",
+              "CANCELLED",
+              "NOT_BATCHED"
+            ]
+          },
+          "deliveryStatus": {
+            "type": "string",
+            "enum": [
+              "WAITING_HANDOVER",
+              "UNASSIGNED",
+              "READY",
+              "IN_TRANSIT",
+              "FAILED",
+              "DELIVERED",
+              "CANCELLED"
+            ]
+          },
+          "volunteerId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "volunteerName": {
+            "type": "string",
+            "nullable": true
+          },
+          "suggestedVolunteerId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "suggestedVolunteerName": {
+            "type": "string",
+            "nullable": true
+          },
+          "leaderHandedOverAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "volunteerHandedOverAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "customerHandedOverAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "bombedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "cancelledReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "deliveryAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deliveryFailedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "deliveryFailedReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "refusalReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "canConfirmPayment": {
+            "type": "boolean"
+          },
+          "canDeliver": {
+            "type": "boolean"
+          },
+          "canReportDeliveryFailure": {
+            "type": "boolean"
+          },
+          "canRetryDelivery": {
+            "type": "boolean"
+          },
+          "canReportPaidRefusal": {
+            "type": "boolean"
+          },
+          "canCancelBomb": {
+            "type": "boolean"
+          },
+          "canRecover": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseOrderItemDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "batchId",
+          "code",
+          "customerName",
+          "amountVnd",
+          "paymentMethod",
+          "paymentStatus",
+          "phase",
+          "deliveryStatus",
+          "volunteerId",
+          "volunteerName",
+          "suggestedVolunteerId",
+          "suggestedVolunteerName",
+          "leaderHandedOverAt",
+          "volunteerHandedOverAt",
+          "customerHandedOverAt",
+          "updatedAt",
+          "bombedAt",
+          "cancelledReason",
+          "deliveryAttempts",
+          "deliveryFailedAt",
+          "deliveryFailedReason",
+          "canConfirmPayment",
+          "canDeliver",
+          "canReportDeliveryFailure",
+          "canRetryDelivery",
+          "canReportPaidRefusal",
+          "canCancelBomb",
+          "canRecover",
+          "items"
+        ]
+      },
+      "WarehousePickListItemDto": {
+        "type": "object",
+        "properties": {
+          "variantId": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string",
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "teamSupply": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "centralRemaining": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "centralRequired": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "variantId",
+          "sku",
+          "name",
+          "quantity",
+          "teamSupply",
+          "centralRemaining",
+          "centralRequired"
+        ]
+      },
+      "WarehouseBatchDetailDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "teamId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "teamName": {
+            "type": "string",
+            "nullable": true
+          },
+          "leaderId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "leaderName": {
+            "type": "string",
+            "nullable": true
+          },
+          "totalOrders": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "atCentral": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "needsStock": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "atLeader": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "atVolunteer": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "delivered": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cancelled": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseOrderDto"
+            }
+          },
+          "pickList": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehousePickListItemDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "createdAt",
+          "teamId",
+          "teamName",
+          "leaderId",
+          "leaderName",
+          "totalOrders",
+          "atCentral",
+          "needsStock",
+          "atLeader",
+          "atVolunteer",
+          "delivered",
+          "cancelled",
+          "orders",
+          "pickList"
+        ]
+      },
       "DispatchTeamWarehouseBatchDto": {
         "type": "object",
         "properties": {
@@ -6067,6 +6785,56 @@
         "required": [
           "orderIds",
           "action"
+        ]
+      },
+      "DeliveryHistoryEventDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "FAILED",
+              "RETRY",
+              "ESCALATED"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actorName": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "reason",
+          "createdAt",
+          "actorName"
+        ]
+      },
+      "DeliveryHistoryDto": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryHistoryEventDto"
+            }
+          }
+        },
+        "required": [
+          "data"
         ]
       },
       "SettleWarehouseItemDto": {
@@ -6126,6 +6894,30 @@
           "items"
         ]
       },
+      "WarehouseOrderListDto": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseOrderDto"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalAmountVnd": {
+            "type": "integer",
+            "nullable": true
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "totalAmountVnd"
+        ]
+      },
       "HandoverTeamWarehouseBatchDto": {
         "type": "object",
         "properties": {
@@ -6153,6 +6945,22 @@
           "reason": {
             "type": "string",
             "maxLength": 500
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "ReportWarehousePaidRefusalDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "expectedUpdatedAt": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -6202,6 +7010,59 @@
         "required": [
           "requestId",
           "items"
+        ]
+      },
+      "ConfirmWarehouseDeliveryDto": {
+        "type": "object",
+        "properties": {
+          "expectedDeliveryAttempts": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        }
+      },
+      "WarehouseDeliveryResultDto": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "ReportWarehouseDeliveryFailureDto": {
+        "type": "object",
+        "properties": {
+          "expectedDeliveryAttempts": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "expectedDeliveryAttempts",
+          "reason"
+        ]
+      },
+      "WarehouseDeliveryAttemptDto": {
+        "type": "object",
+        "properties": {
+          "expectedDeliveryAttempts": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "expectedDeliveryAttempts"
         ]
       },
       "Object": {
