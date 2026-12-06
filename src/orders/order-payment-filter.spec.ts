@@ -1,0 +1,148 @@
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
+import { PrismaService } from '../prisma/prisma.service';
+import { TeamOrdersService } from '../team/team-orders.service';
+import { TeamShipmentsService } from '../team/team-shipments.service';
+import { TeamOrderListQueryDto } from '../team/dto/team-order-list-query.dto';
+import { TeamMyShipmentsQueryDto, TeamUnassignedShipmentsQueryDto } from '../team/dto/team-shipments.dto';
+import { AdminOrdersService } from '../admin/orders/admin-orders.service';
+import { OrdersService } from './orders.service';
+import { AdminOrderListQueryDto } from '../admin/orders/dto/admin-order.dto';
+import { TeamWarehouseMineQueryDto, TeamWarehouseOrdersQueryDto } from '../admin/warehouse/team-warehouse-dto';
+import { TeamWarehouseReadService } from '../admin/warehouse/team-warehouse-read.service';
+
+const teamId = 'd4077bb4-f589-4018-8e15-fef185097921';
+const actorId = '70186822-3c1f-44be-a540-2a4ef145a3d5';
+const methods = [
+  ['CASH', 'CASH'],
+  ['TRANSFER', { in: ['VIETQR', 'MANUAL_TRANSFER'] }],
+] as const;
+const queryTypes = [
+  TeamOrderListQueryDto,
+  TeamMyShipmentsQueryDto,
+  TeamUnassignedShipmentsQueryDto,
+  AdminOrderListQueryDto,
+  TeamWarehouseMineQueryDto,
+  TeamWarehouseOrdersQueryDto,
+];
+
+function store() {
+  return { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) };
+}
+
+function setup() {
+  const prisma = {
+    orders: store(),
+    shipments: store(),
+    warehouse_batch_orders: store(),
+    $transaction: jest.fn((operations) => Promise.all(operations)),
+  };
+  return {
+    prisma,
+    team: new TeamOrdersService(prisma as unknown as PrismaService),
+    shipments: new TeamShipmentsService(prisma as unknown as PrismaService),
+    admin: new AdminOrdersService(prisma as unknown as PrismaService, {} as OrdersService),
+    warehouse: new TeamWarehouseReadService(prisma as unknown as PrismaService),
+  };
+}
+
+function sameWhere(model: ReturnType<typeof store>) {
+  const where = model.findMany.mock.calls[0][0].where;
+  expect(model.count).toHaveBeenCalledWith({ where });
+  expect(model.findMany.mock.calls[0][0]).toMatchObject({ skip: 20, take: 10 });
+  return where;
+}
+
+describe.each(queryTypes)('%p payment preference validation', (QueryDto) => {
+  it.each(['CASH', 'TRANSFER', undefined])('accepts optional supported filter %s', (paymentMethod) => {
+    const query = plainToInstance(QueryDto as new () => object, { teamId, paymentMethod });
+    expect(validateSync(query)).toEqual([]);
+  });
+
+  it.each(['cash', 'VIETQR', 'MANUAL_TRANSFER', 'SUCCESS', '', ['CASH']])('rejects unsupported filter %p', (paymentMethod) => {
+    const query = plainToInstance(QueryDto as new () => object, { teamId, paymentMethod });
+    expect(validateSync(query)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ property: 'paymentMethod' }),
+    ]));
+  });
+});
+
+describe.each(methods)('server-side %s payment preference filter', (paymentMethod, condition) => {
+  const page = { page: 3, limit: 10, q: 'abc', paymentMethod };
+
+  it('filters team order count and page within membership, search and payment status', async () => {
+    const { prisma, team } = setup();
+    await team.listOrdersForTeams([teamId], Object.assign(new TeamOrderListQueryDto(), page, { paymentStatus: 'SUCCESS' }));
+    expect(sameWhere(prisma.orders)).toMatchObject({
+      team_id: { in: [teamId] }, deleted_at: null, payment_status: 'SUCCESS', payment_method: condition,
+      OR: expect.arrayContaining([{ full_name: { contains: 'abc', mode: 'insensitive' } }]),
+    });
+  });
+
+  it('filters admin count and page while retaining archived visibility and existing filters', async () => {
+    const { prisma, admin } = setup();
+    await admin.list(Object.assign(new AdminOrderListQueryDto(), page, { visibility: 'deleted', paymentStatus: 'PENDING', fulfillmentType: 'DELIVERY' }));
+    expect(sameWhere(prisma.orders)).toMatchObject({
+      deleted_at: { not: null }, payment_method: condition, payment_status: 'PENDING', fulfillment_type: 'DELIVERY',
+      OR: expect.arrayContaining([{ email: { contains: 'abc', mode: 'insensitive' } }]),
+    });
+  });
+
+  it('filters assigned shipment orders without widening the current assignee or team scope', async () => {
+    const { prisma, shipments } = setup();
+    await shipments.listMyShipments(actorId, Object.assign(new TeamMyShipmentsQueryDto(), page, { status: 'ASSIGNED' }), { teamIds: [teamId], rolesByTeam: { [teamId]: 'STAFF' } });
+    expect(sameWhere(prisma.shipments)).toMatchObject({
+      assigned_user_id: actorId, status: 'ASSIGNED',
+      order: { team_id: { in: [teamId] }, deleted_at: null, payment_method: condition, OR: expect.any(Array), NOT: expect.any(Object) },
+    });
+  });
+
+  it('filters unassigned count and page while preserving the assignment OR and search AND', async () => {
+    const { prisma, shipments } = setup();
+    await shipments.listUnassignedOrdersForTeams([teamId], Object.assign(new TeamUnassignedShipmentsQueryDto(), page));
+    expect(sameWhere(prisma.orders)).toMatchObject({
+      team_id: { in: [teamId] }, deleted_at: null, payment_method: condition,
+      order_status: { notIn: ['FULFILLED', 'CANCELLED'] },
+      OR: [{ shipment: { is: null } }, { shipment: { assigned_user_id: null, status: 'PENDING' } }],
+      AND: [{ OR: expect.any(Array) }], NOT: expect.any(Object),
+    });
+  });
+
+  it.each(['ALL', 'PAYMENT', 'DELIVERY'])('filters my warehouse orders in %s focus without losing seller or holder visibility', async (focus) => {
+    const { prisma, warehouse } = setup();
+    await warehouse.mine(Object.assign(new TeamWarehouseMineQueryDto(), page, { teamId, focus }), actorId);
+    const where = sameWhere(prisma.orders);
+    expect(where).toMatchObject({ team_id: teamId, deleted_at: null, payment_method: condition });
+    expect(where.AND[1]).toMatchObject({ OR: expect.any(Array) });
+    if (focus === 'ALL') expect(where.AND[0].OR).toEqual(expect.arrayContaining([{ seller_user_id: actorId }]));
+    if (focus === 'PAYMENT') expect(where.AND[0]).toMatchObject({ payment_status: 'PENDING', OR: expect.arrayContaining([{ seller_user_id: actorId }]) });
+    if (focus === 'DELIVERY') expect(where.AND[0].warehouse_batch_order).toMatchObject({ volunteer_id: actorId });
+  });
+
+  it('filters leader warehouse orders through their linked order while keeping leader, volunteer and phase constraints', async () => {
+    const { prisma, warehouse } = setup();
+    await warehouse.orders(Object.assign(new TeamWarehouseOrdersQueryDto(), page, { teamId, volunteerId: actorId, phase: 'AT_LEADER' }), 'leader-id');
+    const where = sameWhere(prisma.warehouse_batch_orders);
+    expect(where).toMatchObject({
+      batch: { team_id: teamId, leader_id: 'leader-id' }, volunteer_id: actorId,
+      AND: expect.arrayContaining([{ order: { payment_method: condition } }]),
+    });
+    expect(where.AND).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'HANDED_OVER' }), expect.objectContaining({ OR: expect.any(Array) })]));
+  });
+});
+
+describe('unfiltered lists remain compatible', () => {
+  it('omits payment constraints on old clients and does not read an empty staff scope', async () => {
+    const { prisma, team } = setup();
+    await team.listOrdersForTeams([], {});
+    expect(prisma.orders.count).not.toHaveBeenCalled();
+    await team.listOrdersForTeams([teamId], {});
+    expect(prisma.orders.findMany.mock.calls[0][0].where).not.toHaveProperty('payment_method');
+  });
+
+  it('keeps legacy warehouse rows visible without a payment method filter', async () => {
+    const { prisma, warehouse } = setup();
+    await warehouse.orders({ teamId }, 'leader-id');
+    expect(prisma.warehouse_batch_orders.findMany.mock.calls[0][0].where.AND).toEqual([{}, {}]);
+  });
+});
