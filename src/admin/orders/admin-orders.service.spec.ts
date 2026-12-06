@@ -56,7 +56,7 @@ describe('AdminOrdersService', () => {
     mockPrismaService.orders.aggregate.mockResolvedValue({ _count: 1, _sum: { grand_total_vnd: 0 } });
     mockPrismaService.orders.findMany.mockResolvedValue([order]);
 
-    await expect(service.list({})).resolves.toMatchObject({ data: [order] });
+    await expect(service.list({ page: 1, limit: 20 })).resolves.toMatchObject({ data: [order] });
     expect(mockPrismaService.orders.findMany).toHaveBeenCalledWith({
       where: { deleted_at: null },
       include: expect.objectContaining({
@@ -72,7 +72,7 @@ describe('AdminOrdersService', () => {
   });
 
   it('lists archived orders only on request', async () => {
-    await service.list({ visibility: 'deleted' });
+    await service.list({ page: 1, limit: 20, visibility: 'deleted' });
     expect(mockPrismaService.orders.findMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
         where: { deleted_at: { not: null } },

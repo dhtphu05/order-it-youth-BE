@@ -1,3 +1,4 @@
+import type { PaginationQueryDto } from '../common/dto/pagination-query.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { TeamOrdersService } from '../team/team-orders.service';
 import { TeamShipmentsService } from '../team/team-shipments.service';
@@ -28,17 +29,19 @@ function setup() {
 }
 
 type Setup = ReturnType<typeof setup>;
+type TotalsQuery = Partial<PaginationQueryDto> & { q?: string; paymentMethod?: 'CASH' | 'TRANSFER' };
+const firstPage: PaginationQueryDto = { page: 1, limit: 20 };
 const lists = [
-  { name: 'team', model: 'orders', relation: null, run: (s: Setup, q: object) => s.team.listOrdersForTeams([teamId], q) },
-  { name: 'admin', model: 'orders', relation: null, run: (s: Setup, q: object) => s.admin.list({ ...q, visibility: 'deleted' }) },
-  { name: 'unassigned', model: 'orders', relation: null, run: (s: Setup, q: object) => s.shipment.listUnassignedOrdersForTeams([teamId], q) },
-  { name: 'assigned', model: 'shipments', relation: 'shipment', run: (s: Setup, q: object) => s.shipment.listMyShipments(userId, { ...q, status: 'ASSIGNED' }, context) },
-  { name: 'mine', model: 'orders', relation: null, run: (s: Setup, q: object) => s.warehouse.mine({ ...q, teamId, focus: 'PAYMENT' }, userId) },
-  { name: 'leader', model: 'warehouse_batch_orders', relation: 'warehouse_batch_order', run: (s: Setup, q: object) => s.warehouse.orders({ ...q, teamId, volunteerId: userId, phase: 'AT_LEADER' }, userId) },
+  { name: 'team', model: 'orders', relation: null, run: (s: Setup, q: TotalsQuery) => s.team.listOrdersForTeams([teamId], q) },
+  { name: 'admin', model: 'orders', relation: null, run: (s: Setup, q: TotalsQuery) => s.admin.list({ ...firstPage, ...q, visibility: 'deleted' }) },
+  { name: 'unassigned', model: 'orders', relation: null, run: (s: Setup, q: TotalsQuery) => s.shipment.listUnassignedOrdersForTeams([teamId], q) },
+  { name: 'assigned', model: 'shipments', relation: 'shipment', run: (s: Setup, q: TotalsQuery) => s.shipment.listMyShipments(userId, { ...q, status: 'ASSIGNED' }, context) },
+  { name: 'mine', model: 'orders', relation: null, run: (s: Setup, q: TotalsQuery) => s.warehouse.mine({ ...firstPage, ...q, teamId, focus: 'PAYMENT' }, userId) },
+  { name: 'leader', model: 'warehouse_batch_orders', relation: 'warehouse_batch_order', run: (s: Setup, q: TotalsQuery) => s.warehouse.orders({ ...firstPage, ...q, teamId, volunteerId: userId, phase: 'AT_LEADER' }, userId) },
 ] as const;
 
 describe.each(lists)('$name filtered order totals', (list) => {
-  it.each(['CASH', 'TRANSFER', undefined])('summarizes the entire %s result with the exact authorized page predicate', async (paymentMethod) => {
+  it.each(['CASH', 'TRANSFER', undefined] as const)('summarizes the entire %s result with the exact authorized page predicate', async (paymentMethod) => {
     const s = setup();
     const result = await list.run(s, { page: 4, limit: 1, q: 'abc', paymentMethod });
     expect(result).toMatchObject({ total: 7, totalAmountVnd: 1_234_567, data: [] });
@@ -78,7 +81,7 @@ describe('summary boundaries and incomplete legacy money', () => {
   it('does not mislabel a partial linked-order sum as the total for legacy warehouse rows', async () => {
     const s = setup();
     s.prisma.warehouse_batch_orders.count.mockResolvedValue(8);
-    await expect(s.warehouse.orders({ teamId }, userId)).resolves.toMatchObject({ total: 8, totalAmountVnd: null });
+    await expect(s.warehouse.orders({ ...firstPage, teamId }, userId)).resolves.toMatchObject({ total: 8, totalAmountVnd: null });
   });
 
   it('preserves totals when only pagination changes', async () => {
