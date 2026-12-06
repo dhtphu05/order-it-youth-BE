@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import {
@@ -16,6 +17,8 @@ import {
   warehouseOrderPhase,
   warehouseVolunteerIdentity,
 } from './team-warehouse-read-model';
+import { PrismaService } from '../../prisma/prisma.service';
+import { TeamWarehouseReadService } from './team-warehouse-read.service';
 
 const variantId = '70186822-3c1f-44be-a540-2a4ef145a3d5';
 const requestId = '70b33b85-c7b8-4f18-b418-5bb4a726c183';
@@ -37,6 +40,99 @@ const line = {
 };
 
 describe('team warehouse read model', () => {
+  const handedOverAt = new Date('2026-11-15T01:15:00.000Z');
+  const failedAt = new Date('2026-11-15T05:30:00.000Z');
+
+  function readDelivery({
+    confirmed = true,
+    quantity = 5,
+    status = OrderStatus.CREATED as OrderStatus,
+    shipmentStatus = 'ASSIGNED',
+    reason = null as string | null,
+    attempts = 0,
+    actor = 'tnv',
+  } = {}) {
+    return readWarehouseOrder({
+      ...baseState,
+      id: 'row',
+      order_id: 'order',
+      batch_id: 'batch',
+      code: 'ABC234',
+      status: Status.HANDED_OVER,
+      volunteer_id: 'tnv',
+      volunteer_handed_over_at: confirmed ? handedOverAt : null,
+      batch: { workflow_version: 2, team_id: teamId },
+      order: {
+        id: 'order',
+        team_id: teamId,
+        order_status: status,
+        payment_status: 'PENDING',
+        payment_method: 'VIETQR',
+        shipment: { status: shipmentStatus, assigned_user_id: 'tnv' },
+        delivery_attempts: attempts,
+        delivery_failed_at: attempts ? failedAt : null,
+        delivery_failed_reason: reason,
+        updated_at: handedOverAt,
+        payments: [],
+      },
+      lines: [{ quantity: 5, volunteer_qty: quantity }],
+    } as any, actor);
+  }
+
+  it('exposes delivery actions only for the volunteer with confirmed complete handover', () => {
+    expect(readDelivery()).toMatchObject({
+      phase: 'AT_VOLUNTEER',
+      deliveryStatus: 'READY',
+      canDeliver: true,
+      canReportDeliveryFailure: true,
+      canRetryDelivery: false,
+    });
+    for (const state of [{ confirmed: false }, { quantity: 4 }, { actor: 'seller' }]) {
+      expect(readDelivery(state)).toMatchObject({
+        canDeliver: false,
+        canReportDeliveryFailure: false,
+        canRetryDelivery: false,
+      });
+    }
+    expect(readDelivery({ quantity: 4 })).toMatchObject({
+      phase: 'AT_VOLUNTEER',
+      deliveryStatus: 'WAITING_HANDOVER',
+    });
+  });
+
+  it('separates the failed outcome from held stock and shows the same failure after reopening', () => {
+    const reason = 'Khách từ chối nhận · Hẹn nhận lại lúc 17h';
+    const failed = readDelivery({ status: OrderStatus.DELIVERY_FAILED, reason, attempts: 2 });
+    expect(failed).toMatchObject({
+      phase: 'AT_VOLUNTEER',
+      deliveryStatus: 'FAILED',
+      deliveryAttempts: 2,
+      deliveryFailedAt: failedAt.toISOString(),
+      deliveryFailedReason: 'Hẹn nhận lại lúc 17h',
+      refusalReason: 'Hẹn nhận lại lúc 17h',
+      canDeliver: false,
+      canReportDeliveryFailure: false,
+      canRetryDelivery: true,
+      items: [{ volunteerHeld: 5 }],
+    });
+    expect(readDelivery({ reason, attempts: 2 })).toMatchObject({
+      deliveryStatus: 'READY',
+      deliveryAttempts: 2,
+      deliveryFailedReason: 'Hẹn nhận lại lúc 17h',
+      refusalReason: null,
+    });
+  });
+
+  it('shows a delivered order can still be pending payment', () => {
+    expect(readDelivery({ status: OrderStatus.FULFILLED, quantity: 0 })).toMatchObject({
+      phase: 'DELIVERED',
+      deliveryStatus: 'DELIVERED',
+      paymentStatus: 'PENDING',
+      canReportDeliveryFailure: false,
+      canRetryDelivery: false,
+    });
+  });
+
   it('exposes the stored payment method for batched and unbatched cash orders', () => {
     const order = {
       id: 'order',
@@ -182,6 +278,78 @@ describe('team warehouse read model', () => {
         centralRemaining: 3,
       },
     ]);
+  });
+});
+
+describe('team warehouse delivery query and history', () => {
+  function fixture() {
+    const delegates = {
+      orders: {
+        aggregate: jest.fn().mockResolvedValue({ _count: 0, _sum: { grand_total_vnd: null } }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      warehouse_batch_orders: { findFirst: jest.fn().mockResolvedValue({ id: 'row' }) },
+      warehouse_order_lines: { fields: { quantity: Symbol('line quantity') } },
+      product_variants: { findMany: jest.fn().mockResolvedValue([]) },
+      audit_logs: { findMany: jest.fn().mockResolvedValue([
+        { id: 'log-3', action: 'TEAM_WAREHOUSE_DELIVERY_RETRY', details: {}, created_at: new Date('2026-11-15T06:30:00Z'), actor_user: null },
+        { id: 'log-2', action: 'TEAM_WAREHOUSE_PAID_REFUSAL', details: { reason: 'Khách từ chối', team_id: 'private' }, created_at: new Date('2026-11-15T05:30:00Z'), actor_user: { full_name: 'Hoàng An' } },
+        { id: 'log-1', action: 'TEAM_WAREHOUSE_DELIVERY_FAILED', details: { reason: 'Khách vắng nhà', unrelated: true }, created_at: new Date('2026-11-15T04:30:00Z'), actor_user: { full_name: 'Hải An' } },
+      ]) },
+    };
+    const db = {
+      ...delegates,
+      $transaction: jest.fn(async (run) => typeof run === 'function' ? run(delegates) : Promise.all(run)),
+    };
+    const service = new TeamWarehouseReadService(db as unknown as PrismaService);
+    return { db, service };
+  }
+
+  it('limits the delivery queue and its totals to active, complete volunteer handovers', async () => {
+    const { db, service } = fixture();
+    await service.mine({ teamId, focus: 'DELIVERY', page: 1, limit: 10 }, 'tnv');
+    const where = db.orders.findMany.mock.calls[0][0].where;
+    expect(db.orders.aggregate).toHaveBeenCalledWith(expect.objectContaining({ where }));
+    expect(where.AND[0]).toMatchObject({
+      order_status: { notIn: expect.arrayContaining([OrderStatus.DELIVERY_FAILED]) },
+      stock_restored_at: null,
+      warehouse_batch_order: {
+        volunteer_id: 'tnv',
+        volunteer_handed_over_at: { not: null },
+        lines: { every: { volunteer_qty: { equals: db.warehouse_order_lines.fields.quantity } } },
+      },
+    });
+  });
+
+  it('uses the order scope and approved audit actions for team history, exposing only safe fields', async () => {
+    const { db, service } = fixture();
+    const result = await (service as any).deliveryHistory('order', { teamId, actorId: 'tnv' });
+    expect(db.warehouse_batch_orders.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        order_id: 'order',
+        batch: { workflow_version: 2, team_id: teamId },
+        order: { is: expect.objectContaining({ team_id: teamId }) },
+        OR: expect.arrayContaining([{ volunteer_id: 'tnv' }]),
+      }),
+    }));
+    expect(db.audit_logs.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { entity: 'ORDER', entity_id: 'order', action: { in: expect.arrayContaining([
+        'TEAM_WAREHOUSE_DELIVERY_FAILED', 'TEAM_WAREHOUSE_DELIVERY_RETRY', 'TEAM_WAREHOUSE_PAID_REFUSAL',
+      ]) } },
+      take: 50,
+    }));
+    expect(result.data).toEqual([
+      { id: 'log-1', kind: 'FAILED', reason: 'Khách vắng nhà', createdAt: '2026-11-15T04:30:00.000Z', actorName: 'Hải An' },
+      { id: 'log-2', kind: 'ESCALATED', reason: 'Khách từ chối', createdAt: '2026-11-15T05:30:00.000Z', actorName: 'Hoàng An' },
+      { id: 'log-3', kind: 'RETRY', reason: null, createdAt: '2026-11-15T06:30:00.000Z', actorName: null },
+    ]);
+  });
+
+  it('never accesses audit rows for an order outside the authenticated scope', async () => {
+    const { db, service } = fixture();
+    db.warehouse_batch_orders.findFirst.mockResolvedValue(null);
+    await expect((service as any).deliveryHistory('order', { teamId, actorId: 'other' })).rejects.toBeInstanceOf(NotFoundException);
+    expect(db.audit_logs.findMany).not.toHaveBeenCalled();
   });
 });
 
