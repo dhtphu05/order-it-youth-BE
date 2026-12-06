@@ -17,6 +17,7 @@ describe('AdminOrdersService', () => {
     stock_movements: { create: jest.fn() },
     orders: {
       count: jest.fn(),
+      aggregate: jest.fn().mockResolvedValue({ _count: 0, _sum: { grand_total_vnd: null } }),
       findMany: jest.fn(),
       findUnique: jest.fn(),
       findUniqueOrThrow: jest.fn(),
@@ -28,8 +29,8 @@ describe('AdminOrdersService', () => {
 
   beforeEach(async () => {
     mockPrismaService.$transaction.mockImplementation(
-      (work: (client: typeof mockPrismaService) => unknown) =>
-        work(mockPrismaService),
+      (work: ((client: typeof mockPrismaService) => unknown) | Promise<unknown>[]) =>
+        typeof work === 'function' ? work(mockPrismaService) : Promise.all(work),
     );
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -52,7 +53,7 @@ describe('AdminOrdersService', () => {
       team: { id: 'team-id', code: 'A', name: 'Đội A' },
       shipment: { assigned_name: 'Nguyễn Lan' },
     };
-    mockPrismaService.orders.count.mockResolvedValue(1);
+    mockPrismaService.orders.aggregate.mockResolvedValue({ _count: 1, _sum: { grand_total_vnd: 0 } });
     mockPrismaService.orders.findMany.mockResolvedValue([order]);
 
     await expect(service.list({})).resolves.toMatchObject({ data: [order] });

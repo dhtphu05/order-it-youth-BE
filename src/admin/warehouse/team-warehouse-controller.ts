@@ -10,7 +10,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { OrderListResponseDto } from '../../common/dto/order-list-response.dto';
 import type { AuthenticatedUser } from '../../auth/authenticated-user';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -148,6 +149,7 @@ export class TeamWarehouseController {
   }
 
   @Get('orders')
+  @ApiOkResponse({ type: OrderListResponseDto })
   async orders(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: TeamWarehouseOrdersQueryDto,
@@ -228,6 +230,7 @@ export class TeamWarehouseController {
   }
 
   @Get('mine')
+  @ApiOkResponse({ type: OrderListResponseDto })
   async mine(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: TeamWarehouseMineQueryDto,

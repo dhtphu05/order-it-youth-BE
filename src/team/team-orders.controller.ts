@@ -15,6 +15,8 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import { TeamConfirmPaymentDto, TeamOrderPaymentService } from './team-order-payment.service';
 import { TeamOrdersService } from './team-orders.service';
 import { TeamOrderListQueryDto } from './dto/team-order-list-query.dto';
+import { ApiOkResponse } from '@nestjs/swagger';
+import { OrderListResponseDto } from '../common/dto/order-list-response.dto';
 
 @Controller('team/orders')
 @UseGuards(JwtAuthGuard, TeamGuard)
@@ -34,6 +36,7 @@ export class TeamOrdersController {
   }
 
   @Get()
+  @ApiOkResponse({ type: OrderListResponseDto })
   async listOrders(@Req() req, @Query() query: TeamOrderListQueryDto) {
     const { teamIds, rolesByTeam, isAdmin } = req.teamContext;
 

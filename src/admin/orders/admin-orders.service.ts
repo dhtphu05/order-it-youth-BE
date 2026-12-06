@@ -81,8 +81,8 @@ export class AdminOrdersService {
       ] as Prisma.ordersWhereInput[];
     }
 
-    const [total, data] = await Promise.all([
-      this.prisma.orders.count({ where }),
+    const [totals, data] = await this.prisma.$transaction([
+      this.prisma.orders.aggregate({ where, _count: true, _sum: { grand_total_vnd: true } }),
       this.prisma.orders.findMany({
         where,
         include: this.orderInclude(),
@@ -92,9 +92,9 @@ export class AdminOrdersService {
         skip: (page - 1) * limit,
         take: limit,
       }),
-    ]);
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 
-    return { total, page, limit, data };
+    return { total: totals._count, totalAmountVnd: totals._sum.grand_total_vnd ?? 0, page, limit, data };
   }
 
   async getByCode(code: string) {

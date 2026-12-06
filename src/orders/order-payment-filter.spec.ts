@@ -27,7 +27,7 @@ const queryTypes = [
 ];
 
 function store() {
-  return { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) };
+  return { count: jest.fn().mockResolvedValue(0), aggregate: jest.fn().mockResolvedValue({ _count: 0, _sum: { grand_total_vnd: null } }), findMany: jest.fn().mockResolvedValue([]) };
 }
 
 function setup() {
@@ -47,9 +47,12 @@ function setup() {
   };
 }
 
-function sameWhere(model: ReturnType<typeof store>) {
+function sameWhere(prisma: ReturnType<typeof setup>['prisma'], modelName: 'orders' | 'shipments' | 'warehouse_batch_orders') {
+  const model = prisma[modelName];
   const where = model.findMany.mock.calls[0][0].where;
-  expect(model.count).toHaveBeenCalledWith({ where });
+  const aggregateWhere = modelName === 'orders' ? where : { [modelName === 'shipments' ? 'shipment' : 'warehouse_batch_order']: { is: where } };
+  expect(prisma.orders.aggregate).toHaveBeenCalledWith({ where: aggregateWhere, _count: true, _sum: { grand_total_vnd: true } });
+  if (modelName === 'warehouse_batch_orders') expect(model.count).toHaveBeenCalledWith({ where });
   expect(model.findMany.mock.calls[0][0]).toMatchObject({ skip: 20, take: 10 });
   return where;
 }
@@ -74,7 +77,7 @@ describe.each(methods)('server-side %s payment preference filter', (paymentMetho
   it('filters team order count and page within membership, search and payment status', async () => {
     const { prisma, team } = setup();
     await team.listOrdersForTeams([teamId], Object.assign(new TeamOrderListQueryDto(), page, { paymentStatus: 'SUCCESS' }));
-    expect(sameWhere(prisma.orders)).toMatchObject({
+    expect(sameWhere(prisma, 'orders')).toMatchObject({
       team_id: { in: [teamId] }, deleted_at: null, payment_status: 'SUCCESS', payment_method: condition,
       OR: expect.arrayContaining([{ full_name: { contains: 'abc', mode: 'insensitive' } }]),
     });
@@ -83,7 +86,7 @@ describe.each(methods)('server-side %s payment preference filter', (paymentMetho
   it('filters admin count and page while retaining archived visibility and existing filters', async () => {
     const { prisma, admin } = setup();
     await admin.list(Object.assign(new AdminOrderListQueryDto(), page, { visibility: 'deleted', paymentStatus: 'PENDING', fulfillmentType: 'DELIVERY' }));
-    expect(sameWhere(prisma.orders)).toMatchObject({
+    expect(sameWhere(prisma, 'orders')).toMatchObject({
       deleted_at: { not: null }, payment_method: condition, payment_status: 'PENDING', fulfillment_type: 'DELIVERY',
       OR: expect.arrayContaining([{ email: { contains: 'abc', mode: 'insensitive' } }]),
     });
@@ -92,7 +95,7 @@ describe.each(methods)('server-side %s payment preference filter', (paymentMetho
   it('filters assigned shipment orders without widening the current assignee or team scope', async () => {
     const { prisma, shipments } = setup();
     await shipments.listMyShipments(actorId, Object.assign(new TeamMyShipmentsQueryDto(), page, { status: 'ASSIGNED' }), { teamIds: [teamId], rolesByTeam: { [teamId]: 'STAFF' } });
-    expect(sameWhere(prisma.shipments)).toMatchObject({
+    expect(sameWhere(prisma, 'shipments')).toMatchObject({
       assigned_user_id: actorId, status: 'ASSIGNED',
       order: { team_id: { in: [teamId] }, deleted_at: null, payment_method: condition, OR: expect.any(Array), NOT: expect.any(Object) },
     });
@@ -101,7 +104,7 @@ describe.each(methods)('server-side %s payment preference filter', (paymentMetho
   it('filters unassigned count and page while preserving the assignment OR and search AND', async () => {
     const { prisma, shipments } = setup();
     await shipments.listUnassignedOrdersForTeams([teamId], Object.assign(new TeamUnassignedShipmentsQueryDto(), page));
-    expect(sameWhere(prisma.orders)).toMatchObject({
+    expect(sameWhere(prisma, 'orders')).toMatchObject({
       team_id: { in: [teamId] }, deleted_at: null, payment_method: condition,
       order_status: { notIn: ['FULFILLED', 'CANCELLED'] },
       OR: [{ shipment: { is: null } }, { shipment: { assigned_user_id: null, status: 'PENDING' } }],
@@ -112,7 +115,7 @@ describe.each(methods)('server-side %s payment preference filter', (paymentMetho
   it.each(['ALL', 'PAYMENT', 'DELIVERY'])('filters my warehouse orders in %s focus without losing seller or holder visibility', async (focus) => {
     const { prisma, warehouse } = setup();
     await warehouse.mine(Object.assign(new TeamWarehouseMineQueryDto(), page, { teamId, focus }), actorId);
-    const where = sameWhere(prisma.orders);
+    const where = sameWhere(prisma, 'orders');
     expect(where).toMatchObject({ team_id: teamId, deleted_at: null, payment_method: condition });
     expect(where.AND[1]).toMatchObject({ OR: expect.any(Array) });
     if (focus === 'ALL') expect(where.AND[0].OR).toEqual(expect.arrayContaining([{ seller_user_id: actorId }]));
@@ -123,7 +126,7 @@ describe.each(methods)('server-side %s payment preference filter', (paymentMetho
   it('filters leader warehouse orders through their linked order while keeping leader, volunteer and phase constraints', async () => {
     const { prisma, warehouse } = setup();
     await warehouse.orders(Object.assign(new TeamWarehouseOrdersQueryDto(), page, { teamId, volunteerId: actorId, phase: 'AT_LEADER' }), 'leader-id');
-    const where = sameWhere(prisma.warehouse_batch_orders);
+    const where = sameWhere(prisma, 'warehouse_batch_orders');
     expect(where).toMatchObject({
       batch: { team_id: teamId, leader_id: 'leader-id' }, volunteer_id: actorId,
       AND: expect.arrayContaining([{ order: { payment_method: condition } }]),
@@ -136,7 +139,7 @@ describe('unfiltered lists remain compatible', () => {
   it('omits payment constraints on old clients and does not read an empty staff scope', async () => {
     const { prisma, team } = setup();
     await team.listOrdersForTeams([], {});
-    expect(prisma.orders.count).not.toHaveBeenCalled();
+    expect(prisma.orders.aggregate).not.toHaveBeenCalled();
     await team.listOrdersForTeams([teamId], {});
     expect(prisma.orders.findMany.mock.calls[0][0].where).not.toHaveProperty('payment_method');
   });

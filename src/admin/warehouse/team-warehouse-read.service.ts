@@ -343,16 +343,17 @@ export class TeamWarehouseReadService {
     query: TeamWarehouseSearchDto,
     where: Prisma.warehouse_batch_ordersWhereInput,
   ) {
-    const [total, rows] = await Promise.all([
+    const [total, totals, rows] = await this.prisma.$transaction([
       this.prisma.warehouse_batch_orders.count({ where }),
+      this.prisma.orders.aggregate({ where: { warehouse_batch_order: { is: where } }, _count: true, _sum: { grand_total_vnd: true } }),
       this.prisma.warehouse_batch_orders.findMany({
         where,
         select: warehouseOrderSelection,
         orderBy: sortWarehouseOrders,
         ...pageOf(query),
       }),
-    ]);
-    return { total, data: rows.map((row) => readWarehouseOrder(row)) };
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    return { total, totalAmountVnd: totals._count === total ? totals._sum.grand_total_vnd ?? 0 : null, data: rows.map((row) => readWarehouseOrder(row)) };
   }
 
   async mine(query: TeamWarehouseMineQueryDto, userId: string) {
@@ -397,8 +398,8 @@ export class TeamWarehouseReadService {
       ...(query.paymentMethod && { payment_method: query.paymentMethod === 'CASH' ? 'CASH' : { in: ['VIETQR', 'MANUAL_TRANSFER'] } }),
       AND: [visibility, searchOrders(query.q)],
     };
-    const [total, rows] = await Promise.all([
-      this.prisma.orders.count({ where }),
+    const [totals, rows] = await this.prisma.$transaction([
+      this.prisma.orders.aggregate({ where, _count: true, _sum: { grand_total_vnd: true } }),
       this.prisma.orders.findMany({
         where,
         select: {
@@ -422,7 +423,7 @@ export class TeamWarehouseReadService {
         orderBy: sortOrders,
         ...pageOf(query),
       }),
-    ]);
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const variants = await this.prisma.product_variants.findMany({
       where: {
         id: {
@@ -451,7 +452,8 @@ export class TeamWarehouseReadService {
       ]),
     );
     return {
-      total,
+      total: totals._count,
+      totalAmountVnd: totals._sum.grand_total_vnd ?? 0,
       data: rows.map((order) => {
         const row = order.warehouse_batch_order;
         if (row?.batch.workflow_version === 2)

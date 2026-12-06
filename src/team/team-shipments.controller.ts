@@ -20,6 +20,8 @@ import {
   TeamUnassignedShipmentsQueryDto,
 } from './dto/team-shipments.dto';
 import type { Request } from 'express';
+import { ApiOkResponse } from '@nestjs/swagger';
+import { OrderListResponseDto } from '../common/dto/order-list-response.dto';
 
 @Controller()
 @UseGuards(JwtAuthGuard, TeamGuard)
@@ -27,6 +29,7 @@ export class TeamShipmentsController {
   constructor(private readonly teamShipmentsService: TeamShipmentsService) {}
 
   @Get('team/shipments/unassigned')
+  @ApiOkResponse({ type: OrderListResponseDto })
   async listUnassigned(
     @Req() req: Request,
     @Query() query: TeamUnassignedShipmentsQueryDto,
@@ -40,6 +43,7 @@ export class TeamShipmentsController {
   }
 
   @Get('team/my-shipments')
+  @ApiOkResponse({ type: OrderListResponseDto })
   async listMyShipments(
     @Req() req: Request,
     @Query() query: TeamMyShipmentsQueryDto,

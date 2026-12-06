@@ -65,7 +65,7 @@ export class TeamShipmentsService {
     const skip = (page - 1) * limit;
 
     if (teamIds.length === 0 && !isAdmin) {
-      return { total: 0, page, limit, data: [] };
+      return { total: 0, totalAmountVnd: 0, page, limit, data: [] };
     }
 
     const where: Prisma.ordersWhereInput = {
@@ -98,8 +98,8 @@ export class TeamShipmentsService {
       ] }];
     }
 
-    const [total, orders] = await this.prisma.$transaction([
-      this.prisma.orders.count({ where }),
+    const [totals, orders] = await this.prisma.$transaction([
+      this.prisma.orders.aggregate({ where, _count: true, _sum: { grand_total_vnd: true } }),
       this.prisma.orders.findMany({
         where,
         skip,
@@ -107,9 +107,9 @@ export class TeamShipmentsService {
         include: { shipment: true, items: true, team: true },
         orderBy: { created_at: 'desc' },
       }),
-    ]);
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 
-    return { total, page, limit, data: orders };
+    return { total: totals._count, totalAmountVnd: totals._sum.grand_total_vnd ?? 0, page, limit, data: orders };
   }
 
   async listMyShipments(userId: string, query: TeamMyShipmentsQueryDto, teamContext: TeamContext) {
@@ -139,8 +139,8 @@ export class TeamShipmentsService {
       ];
     }
 
-    const [total, shipments] = await this.prisma.$transaction([
-      this.prisma.shipments.count({ where }),
+    const [totals, shipments] = await this.prisma.$transaction([
+      this.prisma.orders.aggregate({ where: { shipment: { is: where } }, _count: true, _sum: { grand_total_vnd: true } }),
       this.prisma.shipments.findMany({
         where,
         skip,
@@ -148,9 +148,9 @@ export class TeamShipmentsService {
         include: { order: { include: { items: true, team: true } } },
         orderBy: { created_at: 'desc' },
       }),
-    ]);
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 
-    return { total, page, limit, data: shipments };
+    return { total: totals._count, totalAmountVnd: totals._sum.grand_total_vnd ?? 0, page, limit, data: shipments };
   }
 
   private ensureMutable(order: { order_status: OrderStatus }, shipment: { status: shipment_status }) {

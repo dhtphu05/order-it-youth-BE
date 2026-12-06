@@ -12,6 +12,7 @@ describe('TeamShipmentsService', () => {
     orders: {
       findUnique: jest.fn(),
       count: jest.fn(),
+      aggregate: jest.fn().mockResolvedValue({ _count: 0, _sum: { grand_total_vnd: null } }),
       findMany: jest.fn(),
       update: jest.fn(),
       updateMany: jest.fn(),
@@ -78,8 +79,8 @@ describe('TeamShipmentsService', () => {
         ],
       });
 
-      expect(prisma.orders.count).toHaveBeenCalledWith({
-        where: expectedWhere,
+      expect(prisma.orders.aggregate).toHaveBeenCalledWith({
+        where: expectedWhere, _count: true, _sum: { grand_total_vnd: true },
       });
       expect(prisma.orders.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: expectedWhere }),
@@ -175,14 +176,14 @@ describe('TeamShipmentsService', () => {
 });
 
 describe('responsibility queue scope', () => {
-  const orders = { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) };
+  const orders = { count: jest.fn().mockResolvedValue(0), aggregate: jest.fn().mockResolvedValue({ _count: 0, _sum: { grand_total_vnd: null } }), findMany: jest.fn().mockResolvedValue([]) };
   const shipments = { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) };
   const prisma = { orders, shipments, $transaction: jest.fn((operations) => Promise.all(operations)) };
   const service = new TeamShipmentsService(prisma as any);
   beforeEach(() => jest.clearAllMocks());
 
   it('does not query an empty staff scope, but permits admin queues for all team-linked types', async () => {
-    await expect(service.listUnassignedOrdersForTeams([], {})).resolves.toEqual({ total: 0, page: 1, limit: 20, data: [] });
+    await expect(service.listUnassignedOrdersForTeams([], {})).resolves.toEqual({ total: 0, totalAmountVnd: 0, page: 1, limit: 20, data: [] });
     expect(orders.findMany).not.toHaveBeenCalled();
     await service.listUnassignedOrdersForTeams([], { status: 'ASSIGNED' }, true);
     const where = orders.findMany.mock.calls[0][0].where;

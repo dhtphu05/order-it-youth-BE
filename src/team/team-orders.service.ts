@@ -67,6 +67,7 @@ export class TeamOrdersService {
     if (teamIds.length === 0 && !isAdmin) {
       return {
         total: 0,
+        totalAmountVnd: 0,
         page: query.page || 1,
         limit: query.limit || 30,
         data: [],
@@ -126,8 +127,8 @@ export class TeamOrdersService {
       };
     }
 
-    const [total, orders] = await Promise.all([
-      this.prisma.orders.count({ where }),
+    const [totals, orders] = await this.prisma.$transaction([
+      this.prisma.orders.aggregate({ where, _count: true, _sum: { grand_total_vnd: true } }),
       this.prisma.orders.findMany({
         where,
         skip,
@@ -142,10 +143,11 @@ export class TeamOrdersService {
           created_at: 'desc',
         },
       }),
-    ]);
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 
     return {
-      total,
+      total: totals._count,
+      totalAmountVnd: totals._sum.grand_total_vnd ?? 0,
       page,
       limit,
       data: orders.map((order) => this.toOrderResponseDto(order)),

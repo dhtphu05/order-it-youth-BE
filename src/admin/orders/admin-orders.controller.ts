@@ -33,6 +33,7 @@ import {
   AdminStartFulfilmentDto,
 } from './dto/admin-fulfilment.dto';
 import { ErrorResponseDto } from '../../common/dto/error-response.dto';
+import { OrderListResponseDto } from '../../common/dto/order-list-response.dto';
 import { OrderResponseDto } from '../../orders/dto/order-response.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -102,7 +103,7 @@ export class AdminOrdersController {
     type: String,
     description: 'End date (ISO string).',
   })
-  @ApiResponse({ status: 200, description: 'Paginated orders returned.' })
+  @ApiResponse({ status: 200, description: 'Paginated orders and totals for the complete filtered result returned.', type: OrderListResponseDto })
   list(@Query() query: AdminOrderListQueryDto) {
     return this.service.list(query);
   }
