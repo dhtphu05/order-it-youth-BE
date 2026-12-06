@@ -78,11 +78,11 @@ describe('team order payment confirmation', () => {
     expect(db.orders.update).toHaveBeenCalledWith({
       where: { id: 'order' },
       data: expect.objectContaining({
-        payment_method: payment_method.CASH,
         payment_status: payment_status.SUCCESS,
         order_status: OrderStatus.FULFILLED,
       }),
     });
+    expect(db.orders.update.mock.calls[0][0].data).not.toHaveProperty('payment_method');
     expect(db.payments.create).toHaveBeenCalledTimes(1);
   });
 
