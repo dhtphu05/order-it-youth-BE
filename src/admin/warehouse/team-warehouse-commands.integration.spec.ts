@@ -90,11 +90,16 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
       totalOrders: 8,
       items: [{ variantId: variant.id, quantity: 11, centralRequired: 11 }],
     });
-    await Promise.all(
-      shipping.map(({ code }) =>
-        deliveries.startDelivery(volunteer, teamContext, code, {}),
-      ),
-    );
+    await expect(
+      deliveries.startDelivery(volunteer, teamContext, waiting.code, {}),
+    ).rejects.toMatchObject({
+      response: { error_code: 'WAREHOUSE_FLOW_REQUIRED' },
+    });
+    // These attempts began before the warehouse handover became mandatory.
+    await prisma.shipments.updateMany({
+      where: { order_id: { in: shipping.map(({ id }) => id) } },
+      data: { status: 'IN_TRANSIT' },
+    });
     await deliveries.markDelivered(volunteer, teamContext, delivered.code);
 
     const inTransit = await prisma.orders.findMany({
@@ -131,6 +136,18 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
       { id: `variant:${variant.id}`, paidQuantity: 11, totalQuantity: 11 },
     ]);
     expect(sales.items[0].totalQuantity - preview.items[0].quantity).toBe(9);
+
+    const [failed] = shipping;
+    await deliveries.markFailed(volunteer, teamContext, failed.code, {
+      reason: 'Khách hẹn giao lại',
+    });
+    await expect(reads.preview({ teamId: team.id })).resolves.toMatchObject({
+      totalOrders: 2,
+      items: [{ variantId: variant.id, quantity: 3, centralRequired: 3 }],
+    });
+    await expect(
+      deliveries.markDelivered(volunteer, teamContext, failed.code),
+    ).rejects.toMatchObject({ status: 409 });
   }, 20000);
 
   it('balances stock through an old batch transfer, handovers, partial recovery, and next batch', async () => {
@@ -498,6 +515,20 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
     await expect(
       orders.cancelBomb(leader.id, team.id, paid.id, { reason: 'Không nhận' }),
     ).rejects.toThrow('chưa thanh toán');
+    const firstFailure = {
+      reason: 'Khách không có mặt',
+      expectedDeliveryAttempts: 0,
+    };
+    const reportFirstFailure = () =>
+      orders.reportDeliveryFailure(
+        volunteer.id,
+        team.id,
+        paid.id,
+        firstFailure,
+      );
+    await expect(
+      Promise.all([reportFirstFailure(), reportFirstFailure()]),
+    ).resolves.toEqual([{ ok: true }, { ok: true }]);
     await orders.reportPaidRefusal(leader.id, team.id, paid.id, 'Không nhận');
     await orders.reportPaidRefusal(leader.id, team.id, paid.id, 'Không nhận');
     expect((await held(paid.id)).order).toMatchObject({
@@ -511,6 +542,63 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
       leaderId: leader.id,
     });
     expect(paidDetail.orders[0].refusalReason).toBe('Không nhận');
+    const staleDeliveryRace = await Promise.allSettled([
+      orders.retryDelivery(volunteer.id, team.id, paid.id, 1),
+      orders.delivered(volunteer.id, team.id, paid.id, 0),
+    ]);
+    expect(staleDeliveryRace.map(({ status }) => status)).toEqual([
+      'fulfilled',
+      'rejected',
+    ]);
+    expect((await held(paid.id)).order).toMatchObject({
+      order_status: 'PAID',
+      payment_status: 'SUCCESS',
+      delivery_attempts: 1,
+    });
+    expect((await held(paid.id)).lines[0].volunteer_qty).toBe(1);
+    const history = await reads.deliveryHistory(paid.id, {
+      teamId: team.id,
+      actorId: volunteer.id,
+    });
+    expect(history.data.map(({ kind }) => kind)).toEqual([
+      'FAILED',
+      'ESCALATED',
+      'RETRY',
+    ]);
+    const outcomeRace = await Promise.allSettled([
+      orders.reportDeliveryFailure(volunteer.id, team.id, paid.id, {
+        reason: 'Khách xin dời lịch',
+        expectedDeliveryAttempts: 1,
+      }),
+      orders.delivered(volunteer.id, team.id, paid.id, 1),
+    ]);
+    expect(
+      outcomeRace.filter(({ status }) => status === 'fulfilled'),
+    ).toHaveLength(1);
+    const outcome = await held(paid.id);
+    expect(outcome.order?.payment_status).toBe('SUCCESS');
+    if (outcomeRace[0].status === 'fulfilled') {
+      expect(outcome.order).toMatchObject({
+        order_status: 'DELIVERY_FAILED',
+        delivery_attempts: 2,
+      });
+      expect(outcome.lines[0]).toMatchObject({
+        volunteer_qty: 1,
+        customer_qty: 0,
+      });
+    } else {
+      expect(outcome.order).toMatchObject({
+        order_status: 'FULFILLED',
+        delivery_attempts: 1,
+      });
+      expect(outcome.lines[0]).toMatchObject({
+        volunteer_qty: 0,
+        customer_qty: 1,
+      });
+    }
+    expect(await prisma.payments.count({ where: { order_id: paid.id } })).toBe(
+      1,
+    );
     await payments.confirm(volunteer.id, next.code, {
       method: 'MANUAL_TRANSFER',
       transactionId: `test-${suffix}`,
