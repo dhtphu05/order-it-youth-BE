@@ -48,6 +48,7 @@ describe('team warehouse read model', () => {
     quantity = 5,
     status = OrderStatus.CREATED as OrderStatus,
     shipmentStatus = 'ASSIGNED',
+    paymentStatus = 'PENDING',
     reason = null as string | null,
     attempts = 0,
     actor = 'tnv',
@@ -66,7 +67,7 @@ describe('team warehouse read model', () => {
         id: 'order',
         team_id: teamId,
         order_status: status,
-        payment_status: 'PENDING',
+        payment_status: paymentStatus,
         payment_method: 'VIETQR',
         shipment: { status: shipmentStatus, assigned_user_id: 'tnv' },
         delivery_attempts: attempts,
@@ -131,6 +132,17 @@ describe('team warehouse read model', () => {
       canReportDeliveryFailure: false,
       canRetryDelivery: false,
     });
+  });
+
+  it('allows a paid refusal report only with complete handover and no current escalation', () => {
+    expect(readDelivery({ paymentStatus: 'SUCCESS' })).toMatchObject({ canReportPaidRefusal: true });
+    expect(readDelivery({ paymentStatus: 'SUCCESS', quantity: 4 })).toMatchObject({ canReportPaidRefusal: false });
+    expect(readDelivery()).toMatchObject({ canReportPaidRefusal: false });
+    const reason = 'Khách từ chối nhận · Khách hẹn lại';
+    expect(readDelivery({ paymentStatus: 'SUCCESS', reason, attempts: 1, status: OrderStatus.DELIVERY_FAILED }))
+      .toMatchObject({ canReportPaidRefusal: false });
+    expect(readDelivery({ paymentStatus: 'SUCCESS', reason, attempts: 1 }))
+      .toMatchObject({ canReportPaidRefusal: true });
   });
 
   it('exposes the stored payment method for batched and unbatched cash orders', () => {
@@ -323,13 +335,24 @@ describe('team warehouse delivery query and history', () => {
 
   it('uses the order scope and approved audit actions for team history, exposing only safe fields', async () => {
     const { db, service } = fixture();
-    const result = await (service as any).deliveryHistory('order', { teamId, actorId: 'tnv' });
+    const result = await service.deliveryHistory('order', { teamId, actorId: 'tnv' });
     expect(db.warehouse_batch_orders.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         order_id: 'order',
         batch: { workflow_version: 2, team_id: teamId },
-        order: { is: expect.objectContaining({ team_id: teamId }) },
-        OR: expect.arrayContaining([{ volunteer_id: 'tnv' }]),
+        order: { is: expect.objectContaining({
+          team_id: teamId,
+          deleted_at: null,
+          team: expect.objectContaining({
+            is_active: true,
+            members: { some: expect.objectContaining({ user_id: 'tnv', user: { role: 'STAFF' } }) },
+          }),
+        }) },
+        OR: expect.arrayContaining([
+          { volunteer_id: 'tnv' },
+          { order: { OR: [{ seller_user_id: 'tnv' }, { created_by_user_id: 'tnv' }] } },
+          expect.objectContaining({ batch: { leader_id: 'tnv' } }),
+        ]),
       }),
     }));
     expect(db.audit_logs.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -348,7 +371,7 @@ describe('team warehouse delivery query and history', () => {
   it('never accesses audit rows for an order outside the authenticated scope', async () => {
     const { db, service } = fixture();
     db.warehouse_batch_orders.findFirst.mockResolvedValue(null);
-    await expect((service as any).deliveryHistory('order', { teamId, actorId: 'other' })).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.deliveryHistory('order', { teamId, actorId: 'other' })).rejects.toBeInstanceOf(NotFoundException);
     expect(db.audit_logs.findMany).not.toHaveBeenCalled();
   });
 });
