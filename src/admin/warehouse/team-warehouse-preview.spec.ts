@@ -221,6 +221,38 @@ describe('warehouse preview', () => {
     expect(db.warehouse_team_stock.findMany).not.toHaveBeenCalled();
   });
 
+  it('combines the eligible team scope with inclusive creation timestamps', async () => {
+    const { db, tx } = fixture();
+    const range = {
+      from: '2026-12-07T08:30:00.000+07:00',
+      to: '2026-12-07T11:30:59.999+07:00',
+    };
+    await readWarehousePreview(tx, range);
+    expect(db.orders.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          ...teamWarehouseCandidate(['team-a', 'team-b', 'team-c']),
+          created_at: {
+            gte: new Date('2026-12-07T01:30:00.000Z'),
+            lt: new Date('2026-12-07T04:31:00.000Z'),
+          },
+        },
+      }),
+    );
+  });
+
+  it('rejects reversed timestamps before reading the preview', async () => {
+    const { db, tx } = fixture();
+    const range = {
+      from: '2026-12-07T04:30:00.000Z',
+      to: '2026-12-07T01:30:59.999Z',
+    };
+    await expect(readWarehousePreview(tx, range)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(db.orders.findMany).not.toHaveBeenCalled();
+  });
+
   it('returns zero counts for an empty scope and avoids querying inventory', async () => {
     const { db, tx } = fixture();
     db.teams.findMany.mockResolvedValue([]);

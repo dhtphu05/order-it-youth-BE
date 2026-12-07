@@ -185,7 +185,7 @@ describe('team warehouse HTTP boundaries', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it('validates the preview scope and opens a consistent read for admins', async () => {
+  it('validates the preview scope and timestamps and opens a consistent read for admins', async () => {
     prisma.users.findUnique.mockResolvedValue({ id: subject, role: 'ADMIN' });
     const route = '/api/admin/warehouse/team-flow/preview';
     const post = (body: object) =>
@@ -198,6 +198,8 @@ describe('team warehouse HTTP boundaries', () => {
     await post({ leaders: [[{ teamId, leaderId: subject }]] }).expect(400);
     await post({ leaders: [null] }).expect(400);
     await post({ leaders: null }).expect(400);
+    await post({ from: 'not-a-date' }).expect(400);
+    await post({ to: '2026-02-31T10:30:00+07:00' }).expect(400);
     expect(prisma.$transaction).not.toHaveBeenCalled();
 
     const result = {
@@ -209,10 +211,12 @@ describe('team warehouse HTTP boundaries', () => {
       teams: [],
     };
     prisma.$transaction.mockResolvedValue(result);
-    await post({ teamId, leaders: [{ teamId, leaderId: subject }] }).expect(
-      200,
-      result,
-    );
+    await post({
+      teamId,
+      leaders: [{ teamId, leaderId: subject }],
+      from: '2026-12-07T01:30:00.000Z',
+      to: '2026-12-07T04:30:59.999Z',
+    }).expect(200, result);
     expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
       isolationLevel: 'RepeatableRead',
     });

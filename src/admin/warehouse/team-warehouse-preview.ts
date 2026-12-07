@@ -1,6 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
 import { Prisma, payment_status, user_role } from '@prisma/client';
-import { teamWarehouseCandidate } from './team-warehouse-command-create';
+import {
+  teamWarehouseCandidate,
+  warehouseOrderCreatedAtFilter,
+} from './team-warehouse-command-create';
 import type { AdminWarehousePreviewDto } from './team-warehouse-dto';
 import { warehouseVariantName } from './team-warehouse-read-stock';
 import { allocationForLine } from './team-warehouse-stock';
@@ -72,6 +75,7 @@ export async function readWarehousePreview(
   tx: Prisma.TransactionClient,
   input: AdminWarehousePreviewDto,
 ) {
+  const createdAt = warehouseOrderCreatedAtFilter(input);
   const teams = await readActiveWarehouseTeams(tx, input.teamId?.toLowerCase());
   if (input.teamId && !teams.length) {
     throw new BadRequestException('Đội bán hàng không còn hoạt động.');
@@ -126,7 +130,10 @@ export async function readWarehousePreview(
   );
 
   const orders = await tx.orders.findMany({
-    where: teamWarehouseCandidate([...teamsById.keys()]),
+    where: {
+      ...teamWarehouseCandidate([...teamsById.keys()]),
+      ...(createdAt ? { created_at: createdAt } : {}),
+    },
     orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
     select: {
       code: true,

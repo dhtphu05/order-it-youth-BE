@@ -102,10 +102,10 @@ export function searchWarehouseOrders(q?: string): Prisma.ordersWhereInput {
   };
 }
 
-export function warehouseCandidateWhere(
-  teamId: string,
-  { q, paymentStatus, volunteerId, from, to }: WarehouseCandidateFiltersDto,
-): Prisma.ordersWhereInput {
+export function warehouseOrderCreatedAtFilter({
+  from,
+  to,
+}: Pick<WarehouseCandidateFiltersDto, 'from' | 'to'>) {
   const start = from ? Date.parse(from) : undefined;
   const end = to ? Date.parse(to) : undefined;
   if (Number.isNaN(start) || Number.isNaN(end)) {
@@ -117,17 +117,22 @@ export function warehouseCandidateWhere(
     );
   }
 
+  if (start === undefined && end === undefined) return undefined;
+  return {
+    gte: start === undefined ? undefined : new Date(start),
+    // Include the whole final millisecond when PostgreSQL retains microseconds.
+    lt: end === undefined ? undefined : new Date(end + 1),
+  };
+}
+
+export function warehouseCandidateWhere(
+  teamId: string,
+  { q, paymentStatus, volunteerId, from, to }: WarehouseCandidateFiltersDto,
+): Prisma.ordersWhereInput {
+  const createdAt = warehouseOrderCreatedAtFilter({ from, to });
   const conditions = [teamWarehouseCandidate(teamId), searchWarehouseOrders(q)];
   if (paymentStatus) conditions.push({ payment_status: paymentStatus });
-  if (start !== undefined || end !== undefined) {
-    conditions.push({
-      created_at: {
-        gte: start === undefined ? undefined : new Date(start),
-        // Include the whole final millisecond when PostgreSQL retains microseconds.
-        lt: end === undefined ? undefined : new Date(end + 1),
-      },
-    });
-  }
+  if (createdAt) conditions.push({ created_at: createdAt });
   if (volunteerId) {
     conditions.push({
       OR: [

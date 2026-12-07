@@ -94,7 +94,19 @@ class WarehousePreviewLeaderDto {
   leaderId!: string;
 }
 
-export class AdminWarehousePreviewDto {
+class WarehouseOrderDateRangeDto {
+  @ApiPropertyOptional({ format: 'date-time' })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  from?: string;
+
+  @ApiPropertyOptional({ format: 'date-time' })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  to?: string;
+}
+
+export class AdminWarehousePreviewDto extends WarehouseOrderDateRangeDto {
   @ApiPropertyOptional({ format: 'uuid' })
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsUUID()
@@ -124,7 +136,7 @@ export class TeamWarehouseSearchDto extends TeamWarehousePageDto {
   q?: string;
 }
 
-export class WarehouseCandidateFiltersDto {
+export class WarehouseCandidateFiltersDto extends WarehouseOrderDateRangeDto {
   @ApiPropertyOptional({ maxLength: 160 })
   @IsOptional()
   @Transform(trimText)
@@ -141,16 +153,6 @@ export class WarehouseCandidateFiltersDto {
   @IsOptional()
   @IsUUID()
   volunteerId?: string;
-
-  @ApiPropertyOptional({ format: 'date-time' })
-  @IsOptional()
-  @IsISO8601({ strict: true })
-  from?: string;
-
-  @ApiPropertyOptional({ format: 'date-time' })
-  @IsOptional()
-  @IsISO8601({ strict: true })
-  to?: string;
 }
 
 export class WarehouseCandidatesQueryDto extends IntersectionType(

@@ -161,6 +161,18 @@ describeWarehouse('bulk warehouse batches on migrated PostgreSQL', () => {
       from: '2026-12-05T17:00:00.000Z',
       to: '2026-12-06T16:59:59.999Z',
     } as const;
+    const previewRange = {
+      teamId: team.id,
+      from: filters.from,
+      to: filters.to,
+    };
+    await expect(read.preview(previewRange)).resolves.toMatchObject({
+      totalOrders: 207,
+      paidOrders: 206,
+      pendingOrders: 1,
+      items: [{ variantId: variant.id, quantity: 207, centralRequired: 207 }],
+      teams: [{ teamId: team.id, totalOrders: 207 }],
+    });
     const page = await read.candidates({
       teamId: team.id,
       ...filters,
@@ -242,6 +254,12 @@ describeWarehouse('bulk warehouse batches on migrated PostgreSQL', () => {
         where: { batch_id: batch.id, status: 'HANDED_OVER' },
       }),
     ).resolves.toBe(201);
+    await expect(read.preview(previewRange)).resolves.toMatchObject({
+      totalOrders: 6,
+      paidOrders: 5,
+      pendingOrders: 1,
+      items: [{ variantId: variant.id, quantity: 6, centralRequired: 6 }],
+    });
     await expect(
       read.candidates({ teamId: team.id, ...filters, page: 1, limit: 20 }),
     ).resolves.toMatchObject({
