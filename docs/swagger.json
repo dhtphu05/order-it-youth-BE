@@ -1119,8 +1119,8 @@
             "name": "from",
             "required": false,
             "in": "query",
+            "description": "Inclusive ISO 8601 creation timestamp with an offset and millisecond precision, or a Vietnam calendar date (YYYY-MM-DD) paired with a date-only to.",
             "schema": {
-              "format": "date",
               "type": "string"
             }
           },
@@ -1128,8 +1128,8 @@
             "name": "to",
             "required": false,
             "in": "query",
+            "description": "Inclusive ISO 8601 creation timestamp with an offset and millisecond precision, or a Vietnam calendar date (YYYY-MM-DD) paired with a date-only from.",
             "schema": {
-              "format": "date",
               "type": "string"
             }
           }

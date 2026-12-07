@@ -1,7 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Prisma } from '@prisma/client';
-import type { AdminItemSalesQueryDto } from './admin-item-sales.dto';
+import {
+  itemSalesCalendarDate,
+  type AdminItemSalesQueryDto,
+} from './admin-item-sales.dto';
 
 type ItemSalesRow = {
   id: string;
@@ -19,28 +22,37 @@ export class AdminStatisticsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getItemSales({ teamId, from, to }: AdminItemSalesQueryDto) {
-    if (Boolean(from) !== Boolean(to)) {
+    const fromIsDay = itemSalesCalendarDate.test(from ?? '');
+    const toIsDay = itemSalesCalendarDate.test(to ?? '');
+    if (fromIsDay !== toIsDay) {
       throw new BadRequestException(
-        'Vui lòng chọn đủ ngày bắt đầu và kết thúc.',
+        'Vui lòng chọn đủ ngày bắt đầu và kết thúc hoặc dùng mốc ngày giờ có múi giờ.',
       );
     }
-    if (from && to && from > to) {
-      throw new BadRequestException(
-        'Ngày kết thúc phải từ ngày bắt đầu trở đi.',
-      );
+    const start = from
+      ? Date.parse(fromIsDay ? `${from}T00:00:00+07:00` : from)
+      : undefined;
+    const end = to
+      ? Date.parse(toIsDay ? `${to}T00:00:00+07:00` : to)
+      : undefined;
+    if (Number.isNaN(start) || Number.isNaN(end)) {
+      throw new BadRequestException('Ngày giờ tạo đơn không hợp lệ.');
+    }
+    if (start !== undefined && end !== undefined && start > end) {
+      throw new BadRequestException('Mốc kết thúc phải từ mốc bắt đầu trở đi.');
     }
 
     const teamFilter = teamId
       ? Prisma.sql`AND o.team_id = ${teamId}::uuid`
       : Prisma.empty;
-    let dateFilter = Prisma.empty;
-    if (from && to) {
-      const start = new Date(`${from}T00:00:00+07:00`);
-      const end = new Date(
-        Date.parse(`${to}T00:00:00+07:00`) + dayInMilliseconds,
-      );
-      dateFilter = Prisma.sql`AND o.created_at >= ${start}::timestamptz AND o.created_at < ${end}::timestamptz`;
-    }
+    const startFilter =
+      start === undefined
+        ? Prisma.empty
+        : Prisma.sql`AND o.created_at >= ${new Date(start)}::timestamptz`;
+    const endFilter =
+      end === undefined
+        ? Prisma.empty
+        : Prisma.sql`AND o.created_at < ${new Date(end + (toIsDay ? dayInMilliseconds : 1))}::timestamptz`;
 
     const itemCounts = this.prisma.$queryRaw<ItemSalesRow[]>(Prisma.sql`
       WITH sales AS (
@@ -55,7 +67,8 @@ export class AdminStatisticsService {
           AND o.order_status <> 'CANCELLED'
           AND o.payment_status IN ('SUCCESS', 'PENDING')
           ${teamFilter}
-          ${dateFilter}
+          ${startFilter}
+          ${endFilter}
         GROUP BY sold_variant_id, sold_combo_id, legacy_title
       )
       SELECT COALESCE('variant:' || s.sold_variant_id::text, 'combo:' || s.sold_combo_id::text, 'legacy:' || s.legacy_title) AS id,

@@ -143,6 +143,46 @@ describe('Admin item sales HTTP', () => {
     ]);
   });
 
+  it('uses the exact creation window across time zones and includes the final millisecond', async () => {
+    await request(server)
+      .get(route)
+      .query({
+        teamId,
+        from: '2026-12-07T08:30:00+07:00',
+        to: '2026-12-07T04:00:59.999Z',
+      })
+      .set('Authorization', authorization)
+      .expect(200);
+
+    expect(queryRaw.mock.lastCall?.[0].values).toEqual([
+      teamId,
+      new Date('2026-12-07T01:30:00.000Z'),
+      new Date('2026-12-07T04:01:00.000Z'),
+    ]);
+    expect(queryRaw.mock.lastCall?.[0].sql).toContain(
+      'o.created_at >= ?::timestamptz',
+    );
+    expect(queryRaw.mock.lastCall?.[0].sql).toContain(
+      'o.created_at < ?::timestamptz',
+    );
+  });
+
+  it.each([
+    ['from', '>=', '2026-12-07T01:30:00.000Z'],
+    ['to', '<', '2026-12-07T01:30:00.001Z'],
+  ])('supports a one-sided timestamp in %s', async (bound, operator, value) => {
+    await request(server)
+      .get(route)
+      .query({ [bound]: '2026-12-07T01:30:00.000Z' })
+      .set('Authorization', authorization)
+      .expect(200);
+
+    expect(queryRaw.mock.lastCall?.[0].values).toEqual([new Date(value)]);
+    expect(queryRaw.mock.lastCall?.[0].sql).toContain(
+      `o.created_at ${operator} ?::timestamptz`,
+    );
+  });
+
   it.each([
     { teamId: 'invalid' },
     { from: '2026-12-01' },
@@ -150,6 +190,14 @@ describe('Admin item sales HTTP', () => {
     { from: '2026-12-06', to: '2026-12-05' },
     { from: '2026-02-29', to: '2026-03-01' },
     { from: '2026-12-01T00:00:00Z', to: '2026-12-05' },
+    { from: '2026-12-01', to: '2026-12-05T00:00:00Z' },
+    { from: '2026-12-07T08:30:00' },
+    { to: '2026-12-07T04:00:59.999999Z' },
+    { to: '2026-02-29T08:30:00+07:00' },
+    {
+      from: '2026-12-07T09:00:00+06:00',
+      to: '2026-12-07T10:00:00+08:00',
+    },
   ])('rejects invalid filters %j before querying item rows', async (query) => {
     await request(server)
       .get(route)
