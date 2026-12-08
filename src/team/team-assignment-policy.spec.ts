@@ -137,7 +137,12 @@ describe('assignment uses trusted ownership and preserves progress', () => {
 
   it('allows an ADMIN creator to finish their own pickup task without team membership', async () => {
     const { service, database, order, shipment } = fixture();
-    database.orders.findUnique.mockResolvedValue({ ...order, created_by_user_id: 'admin-1', shipment: { ...shipment, assigned_user_id: 'admin-1' } });
+    database.orders.findUnique.mockResolvedValue({
+      ...order,
+      seller_name_snapshot: null,
+      created_by_user_id: 'admin-1',
+      shipment: { ...shipment, assigned_user_id: 'admin-1' },
+    });
     await expect(service.markDelivered({ id: 'admin-1', role: 'ADMIN' }, { teamIds: [], rolesByTeam: {}, isAdmin: true }, 'IT-1')).resolves.toEqual({ ok: true });
     expect(database.orders.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ team_id: 'team-1' }) }));
   });

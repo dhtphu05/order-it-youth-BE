@@ -290,7 +290,7 @@ export class AdminOrdersService {
       const current = await lockPaymentOrder(tx, order.id);
       assertOrderNotDeleted(current);
       this.ensureTransition(current.order_status, [OrderStatus.FULFILLING], OrderStatus.DELIVERY_FAILED);
-      await assertLegacyFulfilment(tx, order.id, { order: current, finishExistingAttempt: true });
+      await assertLegacyFulfilment(tx, order.id, { order: current, allowFailureReport: true });
       if (isVolunteerSale(current)) {
         await tx.shipments.updateMany({
           where: { order_id: order.id, status: { not: 'DELIVERED' } },
@@ -386,7 +386,7 @@ export class AdminOrdersService {
       const current = await lockPaymentOrder(tx, order.id);
       assertOrderNotDeleted(current);
       this.ensureTransition(current.order_status, [OrderStatus.FULFILLING], OrderStatus.FULFILLED);
-      await assertLegacyFulfilment(tx, order.id, { order: current, finishExistingAttempt: true });
+      await assertLegacyFulfilment(tx, order.id, { order: current });
       if (isVolunteerSale(current)) {
         await tx.shipments.updateMany({
           where: { order_id: order.id, status: { not: 'DELIVERED' } },

@@ -86,6 +86,13 @@ export function hasLegacyHandover(
   );
 }
 
+function requiresLegacyHandover(
+  order: DeliveryOrder,
+  row: LegacyWarehouseRow | null | undefined,
+) {
+  return isVolunteerSale(order) && !hasLegacyHandover(row);
+}
+
 function hasActiveLegacyAttempt(order: DeliveryOrder): boolean {
   return (
     order.order_status !== 'DELIVERY_FAILED' &&
@@ -155,7 +162,7 @@ function deliveryStatus(
   }
   if (hasActiveLegacyAttempt(order)) return 'IN_TRANSIT';
   if (order.shipment?.status === 'FAILED') return 'FAILED';
-  if (isVolunteerSale(order) && !hasLegacyHandover(row))
+  if (requiresLegacyHandover(order, row))
     return 'WAITING_HANDOVER';
   return order.shipment?.status === 'ASSIGNED' || hasLegacyHandover(row)
     ? 'READY'
@@ -166,23 +173,25 @@ export function describeOrderDelivery(
   order: DeliveryOrder,
   row = order.warehouse_batch_order,
 ) {
+  const status = deliveryStatus(order, row);
+  const teamWarehouse = row?.batch?.workflow_version === 2;
+  const needsHandover = requiresLegacyHandover(order, row);
   return {
-    delivery_status: deliveryStatus(order, row),
+    delivery_status: status,
     warehouse_phase: warehousePhase(order, row),
     warehouse_workflow_version: row?.batch?.workflow_version,
     warehouse_batch_id: row?.batch_id,
     legacy_delivery_blocked:
-      row?.batch?.workflow_version === 2 ||
-      (isVolunteerSale(order) &&
-        !hasLegacyHandover(row) &&
-        !hasActiveLegacyAttempt(order)),
+      teamWarehouse || (needsHandover && !hasActiveLegacyAttempt(order)),
+    legacy_completion_blocked:
+      !teamWarehouse && needsHandover && status === 'IN_TRANSIT',
   };
 }
 
 export async function assertLegacyFulfilment(
   tx: Prisma.TransactionClient,
   orderId: string,
-  transition?: { order: DeliveryOrder; finishExistingAttempt?: boolean },
+  transition?: { order: DeliveryOrder; allowFailureReport?: boolean },
 ) {
   const row = await tx.warehouse_batch_orders.findUnique({
     where: { order_id: orderId },
@@ -195,14 +204,14 @@ export async function assertLegacyFulfilment(
   });
   if (row?.batch.workflow_version === 2) throw teamWarehouseConflict();
   if (!transition) return;
-  const { order, finishExistingAttempt } = transition;
+  const { order, allowFailureReport } = transition;
   if (order.stock_restored_at) {
     throw new ConflictException(
       'Đơn đã hoàn kho. Hãy kiểm tra lại trạng thái đơn.',
     );
   }
-  if (!isVolunteerSale(order) || hasLegacyHandover(row)) return;
-  if (finishExistingAttempt && hasActiveLegacyAttempt(order)) return;
+  if (!requiresLegacyHandover(order, row)) return;
+  if (allowFailureReport && hasActiveLegacyAttempt(order)) return;
   throw new ConflictException({
     error_code: 'WAREHOUSE_FLOW_REQUIRED',
     message:

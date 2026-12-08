@@ -40,6 +40,12 @@ export class TeamOrderResponseDto extends OrderResponseDto {
   @ApiPropertyOptional({ type: Boolean })
   legacy_delivery_blocked?: boolean;
 
+  @ApiPropertyOptional({
+    type: Boolean,
+    description: 'Legacy delivery completion requires a recorded handover.',
+  })
+  legacy_completion_blocked?: boolean;
+
   @ApiPropertyOptional({ type: String, format: 'date-time' })
   created_at?: Date;
 

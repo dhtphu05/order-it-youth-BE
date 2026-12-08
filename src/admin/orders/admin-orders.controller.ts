@@ -51,6 +51,10 @@ const orderDeliverySchema = {
     delivery_status: { type: 'string', enum: [...deliveryStatuses] },
     warehouse_phase: { type: 'string', enum: [...warehousePhases], nullable: true },
     legacy_delivery_blocked: { type: 'boolean' },
+    legacy_completion_blocked: {
+      type: 'boolean',
+      description: 'Legacy delivery completion requires a recorded handover.',
+    },
     warehouse_workflow_version: { type: 'integer' },
     warehouse_batch_id: { type: 'string', format: 'uuid' },
   },

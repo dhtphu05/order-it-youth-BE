@@ -1406,6 +1406,10 @@
                               "legacy_delivery_blocked": {
                                 "type": "boolean"
                               },
+                              "legacy_completion_blocked": {
+                                "type": "boolean",
+                                "description": "Legacy delivery completion requires a recorded handover."
+                              },
                               "warehouse_workflow_version": {
                                 "type": "integer"
                               },
@@ -1491,6 +1495,10 @@
                     },
                     "legacy_delivery_blocked": {
                       "type": "boolean"
+                    },
+                    "legacy_completion_blocked": {
+                      "type": "boolean",
+                      "description": "Legacy delivery completion requires a recorded handover."
                     },
                     "warehouse_workflow_version": {
                       "type": "integer"

@@ -386,7 +386,10 @@ export class TeamShipmentsService {
         data: orderData,
       });
       if (updatedOrder.count !== 1) throw new ConflictException('DELIVERY_STATE_CHANGED');
-      await assertLegacyFulfilment(database, order.id, { order, finishExistingAttempt: true });
+      await assertLegacyFulfilment(database, order.id, {
+        order,
+        allowFailureReport: shipmentData.status === shipment_status.FAILED,
+      });
 
       const updatedShipment = await database.shipments.updateMany({
         where: {

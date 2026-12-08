@@ -95,12 +95,37 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
     ).rejects.toMatchObject({
       response: { error_code: 'WAREHOUSE_FLOW_REQUIRED' },
     });
-    // These attempts began before the warehouse handover became mandatory.
+    // Recreate historical rows from before the warehouse handover became mandatory.
     await prisma.shipments.updateMany({
-      where: { order_id: { in: shipping.map(({ id }) => id) } },
+      where: { order_id: { in: shipping.slice(0, -1).map(({ id }) => id) } },
       data: { status: 'IN_TRANSIT' },
     });
-    await deliveries.markDelivered(volunteer, teamContext, delivered.code);
+    const deliveredAt = new Date();
+    await prisma.orders.update({
+      where: { id: delivered.id },
+      data: {
+        order_status: 'FULFILLED',
+        fulfilled_at: deliveredAt,
+        shipment: { update: { status: 'DELIVERED', delivered_at: deliveredAt } },
+      },
+    });
+
+    const [failed] = shipping;
+    await expect(
+      deliveries.markDelivered(volunteer, teamContext, failed.code),
+    ).rejects.toMatchObject({
+      response: { error_code: 'WAREHOUSE_FLOW_REQUIRED' },
+    });
+    await expect(
+      prisma.orders.findUnique({
+        where: { id: failed.id },
+        include: { shipment: true },
+      }),
+    ).resolves.toMatchObject({
+      order_status: 'PAID',
+      fulfilled_at: null,
+      shipment: { status: 'IN_TRANSIT', delivered_at: null },
+    });
 
     const inTransit = await prisma.orders.findMany({
       where: { team_id: team.id, shipment: { status: 'IN_TRANSIT' } },
@@ -137,7 +162,6 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
     ]);
     expect(sales.items[0].totalQuantity - preview.items[0].quantity).toBe(9);
 
-    const [failed] = shipping;
     await deliveries.markFailed(volunteer, teamContext, failed.code, {
       reason: 'Khách hẹn giao lại',
     });

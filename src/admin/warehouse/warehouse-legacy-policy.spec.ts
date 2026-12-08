@@ -104,17 +104,54 @@ describe('legacy delivery gate for public volunteer orders', () => {
     expect(db.orders.update).not.toHaveBeenCalled();
   });
 
-  it('permits a public shipment already in flight to finish its current attempt', async () => {
+  it('rejects a public shipment in flight without handover even when the assigned TNV reports success', async () => {
     const { shipments, db } = fixture({
       shipment: { ...publicOrder.shipment, status: 'IN_TRANSIT' },
     });
     await expect(
       shipments.markDelivered(actor, team, publicOrder.code),
+    ).rejects.toMatchObject(blocked);
+    expect(db.shipments.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects admin completion of a public order already in flight without handover', async () => {
+    const { adminOrders, db } = fixture({
+      order_status: 'FULFILLING',
+      shipment: { ...publicOrder.shipment, status: 'IN_TRANSIT' },
+    });
+    await expect(
+      adminOrders.completeFulfilment(publicOrder.code, {}),
+    ).rejects.toMatchObject(blocked);
+    expect(db.shipments.updateMany).not.toHaveBeenCalled();
+    expect(db.orders.update).not.toHaveBeenCalled();
+    expect(db.audit_logs.create).not.toHaveBeenCalled();
+  });
+
+  it('still lets TNV report a failed legacy attempt so the order can return to the warehouse flow', async () => {
+    const { shipments, db } = fixture({
+      shipment: { ...publicOrder.shipment, status: 'IN_TRANSIT' },
+    });
+    await expect(
+      shipments.markFailed(actor, team, publicOrder.code, { reason: 'Khách hẹn lại' }),
     ).resolves.toEqual({ ok: true });
     expect(db.shipments.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ status: 'DELIVERED' }),
-      }),
+      expect.objectContaining({ data: { status: 'FAILED' } }),
+    );
+  });
+
+  it.each([
+    ['a recorded V1 handoff', { warehouse_batch_order: handedOverV1 }],
+    ['an order outside the TNV warehouse flow', { seller_name_snapshot: null }],
+  ])('keeps successful completion available for %s', async (_label, handover) => {
+    const { shipments, adminOrders, db } = fixture({
+      ...handover,
+      order_status: 'FULFILLING',
+      shipment: { ...publicOrder.shipment, status: 'IN_TRANSIT' },
+    });
+    await expect(shipments.markDelivered(actor, team, publicOrder.code)).resolves.toEqual({ ok: true });
+    await expect(adminOrders.completeFulfilment(publicOrder.code, {})).resolves.toBeDefined();
+    expect(db.shipments.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: 'DELIVERED' }) }),
     );
   });
 
@@ -181,6 +218,20 @@ describe('legacy delivery gate for public volunteer orders', () => {
 });
 
 describe('independent delivery display for team and admin', () => {
+  it('blocks only legacy completion in the read model while a public order still lacks handover', async () => {
+    const { teamOrders, adminOrders } = fixture({
+      shipment: { ...publicOrder.shipment, status: 'IN_TRANSIT' },
+    });
+    const display = {
+      delivery_status: 'IN_TRANSIT',
+      legacy_delivery_blocked: false,
+      legacy_completion_blocked: true,
+      warehouse_phase: 'NOT_BATCHED',
+    };
+    await expect(teamOrders.getOrderForTeams(['team-1'], publicOrder.code)).resolves.toMatchObject(display);
+    await expect(adminOrders.list({ page: 1, limit: 20 })).resolves.toMatchObject({ data: [display] });
+  });
+
   it('shows waiting for warehouse handover even when the public order is assigned and paid', async () => {
     const { teamOrders, adminOrders } = fixture();
     const display = {
