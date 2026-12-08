@@ -5,10 +5,19 @@ import {
   shipment_status,
   warehouse_handover_status as Status,
 } from '@prisma/client';
-import { warehouseDeliveryAction } from './team-warehouse-delivery-state';
+import {
+  canRecordDeliveryBeforeHandover,
+  warehouseDeliveryAction,
+  warehouseHandoverReconciliationVolunteer,
+} from './team-warehouse-delivery-state';
 import { paidRefusalPrefix } from './team-warehouse-stock';
 import type { WarehousePhase } from './team-warehouse-dto';
-import { describeOrderDelivery, type DeliveryStatus } from './warehouse-legacy-policy';
+import {
+  describeOrderDelivery,
+  hasLegacyHandover,
+  isVolunteerSale,
+  type DeliveryStatus,
+} from './warehouse-legacy-policy';
 
 export const warehouseVolunteerSelection = {
   seller_user_id: true,
@@ -310,6 +319,7 @@ export function readWarehouseOrder(
       ? warehouseDeliveryAction(row, row.volunteer_id)
       : null;
   const actorAction = actorId === row.volunteer_id ? holderAction : null;
+  const reconcileHandoverVolunteerId = warehouseHandoverReconciliationVolunteer(row);
   const deliveryStatus = warehouseDeliveryStatus(order, phase, holderAction);
   const refusalReason = deliveryStatus === 'FAILED' && phase === 'AT_VOLUNTEER'
     ? escalationReason ?? (order?.delivery_failed_reason?.startsWith(paidRefusalPrefix)
@@ -337,6 +347,14 @@ export function readWarehouseOrder(
     bombedAt: row.bombed_at?.toISOString() ?? null,
     canConfirmPayment: mayConfirmPayment(order, actorId, row.volunteer_id),
     canDeliver: actorAction === 'READY',
+    canRecordDeliveryBeforeHandover: canRecordDeliveryBeforeHandover(order, actorId, row),
+    deliveryHandoverPending: phase === 'DELIVERED'
+      && order?.shipment?.status === shipment_status.DELIVERED
+      && !row.volunteer_handed_over_at,
+    reconcileHandoverVolunteerId,
+    reconcileHandoverVolunteerName: reconcileHandoverVolunteerId
+      ? order?.shipment?.assigned_user?.full_name ?? order?.shipment?.assigned_name ?? null
+      : null,
     canReportDeliveryFailure: actorAction === 'READY',
     canRetryDelivery: actorAction === 'FAILED',
     canReportPaidRefusal: resolvedPaymentStatus === payment_status.SUCCESS
@@ -371,6 +389,10 @@ export function readUnbatchedOrder(
         ? 'DELIVERED'
         : progress.warehouse_phase ?? 'NOT_BATCHED';
   const suggested = warehouseVolunteerIdentity(order);
+  const deliveredVolunteerId = order.shipment?.assigned_user_id;
+  const hasMatchingLegacyHandover =
+    warehouseRow?.recipient_id === deliveredVolunteerId &&
+    hasLegacyHandover(warehouseRow);
   return {
     ...commonOrderView(order, phase),
     deliveryStatus: progress.delivery_status,
@@ -393,6 +415,13 @@ export function readUnbatchedOrder(
       legacyRecipient?.id ?? null,
     ),
     canDeliver: false,
+    canRecordDeliveryBeforeHandover: !warehouseRow && canRecordDeliveryBeforeHandover(order, actorId),
+    deliveryHandoverPending:
+      phase === 'DELIVERED' &&
+      Boolean(deliveredVolunteerId) &&
+      order.shipment?.status === shipment_status.DELIVERED &&
+      isVolunteerSale(order) &&
+      !hasMatchingLegacyHandover,
     canReportDeliveryFailure: false,
     canRetryDelivery: false,
     canReportPaidRefusal: false,

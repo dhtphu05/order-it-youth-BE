@@ -19,6 +19,108 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
 
   afterAll(async () => prisma?.$disconnect());
 
+  it('reconciles signed TNV quantities by SKU across historical, early and confirmed deliveries', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const createUser = (label: string, role: 'ADMIN' | 'STAFF' = 'STAFF') => prisma.users.create({
+      data: { full_name: label, email: `${label}-${suffix}@example.invalid`, password_hash: 'integration-fixture', role },
+    });
+    const [team, admin, leader, volunteer] = await Promise.all([
+      prisma.teams.create({ data: { name: 'Signed holdings team', code: `holdings-${suffix}` } }),
+      createUser('Admin', 'ADMIN'),
+      createUser('Leader'),
+      createUser('Volunteer'),
+    ]);
+    await prisma.team_members.createMany({ data: [
+      { team_id: team.id, user_id: leader.id, role: 'MANAGER' },
+      { team_id: team.id, user_id: volunteer.id, role: 'STAFF' },
+    ] });
+    const product = await prisma.products.create({ data: { name: 'Holding item' } });
+    const [main, missing] = await Promise.all(['primary', 'missing'].map(label =>
+      prisma.product_variants.create({ data: {
+        product_id: product.id,
+        sku: `${label}-${suffix}`,
+        option1: label,
+        stock: 100,
+        price_vnd: 10000,
+      } }),
+    ));
+    const seedOrder = (tag: string, pieces: { id: string; quantity: number }[], historical = false) =>
+      prisma.orders.create({ data: {
+        code: `${suffix}-${tag}`,
+        team_id: team.id,
+        seller_user_id: volunteer.id,
+        order_title: 'Holding items',
+        full_name: 'Test customer',
+        phone: '0000000000',
+        fulfillment_type: 'DELIVERY',
+        grand_total_vnd: pieces.reduce((total, item) => total + 10000 * item.quantity, 0),
+        order_status: historical ? 'FULFILLED' : 'CREATED',
+        ...(historical && { fulfilled_at: new Date() }),
+        shipment: { create: {
+          status: historical ? 'DELIVERED' : 'ASSIGNED',
+          assigned_user_id: volunteer.id,
+          ...(historical && { delivered_at: new Date() }),
+        } },
+        items: { create: pieces.map(({ id, quantity }) => ({
+          variant_id: id, quantity, title_snapshot: 'Holding item',
+        })) },
+      } });
+    const [historical, unbatched, late, received] = await Promise.all([
+      seedOrder('historical', [{ id: main.id, quantity: 3 }, { id: missing.id, quantity: 1 }], true),
+      seedOrder('unbatched', [{ id: main.id, quantity: 1 }]),
+      seedOrder('late', [{ id: main.id, quantity: 2 }]),
+      seedOrder('received', [{ id: main.id, quantity: 9 }]),
+    ]);
+    const commands = new TeamWarehouseCommands(prisma as PrismaService);
+    const reads = new TeamWarehouseReadService(prisma as PrismaService);
+    const holdings = () => reads.volunteerHoldings(leader.id, {
+      teamId: team.id, volunteerId: volunteer.id,
+    });
+    const balances = async () => {
+      const result = await holdings();
+      return {
+        primary: result.items.find(item => item.variantId === main.id)?.balance,
+        missing: result.items.find(item => item.variantId === missing.id)?.balance,
+        held: result.heldQuantity,
+        deficit: result.deficitQuantity,
+      };
+    };
+    expect(await balances()).toEqual({ primary: -3, missing: -1, held: 0, deficit: 4 });
+    expect((await holdings()).items).toContainEqual(expect.objectContaining({
+      variantId: main.id, pendingOrders: [{ code: historical.code, quantity: 3 }],
+    }));
+    await commands.delivered(volunteer.id, team.id, unbatched.id, 0, true);
+    await commands.delivered(volunteer.id, team.id, unbatched.id, 0, true);
+    expect(await balances()).toEqual({ primary: -4, missing: -1, held: 0, deficit: 5 });
+
+    const orderIds = [late.id, received.id];
+    const batch = await commands.create(admin.id, {
+      teamId: team.id, leaderId: leader.id, name: 'Receipt test', orderIds,
+    });
+    await commands.adminDispatch(admin.id, batch.id, { action: 'DISPATCH', orderIds });
+    await commands.delivered(volunteer.id, team.id, late.id, 0, true);
+    expect(await balances()).toEqual({ primary: -6, missing: -1, held: 0, deficit: 7 });
+    await commands.handover(leader.id, team.id, batch.id, {
+      orderIds: [late.id], volunteerId: volunteer.id, reconcileDeliveredOrderIds: [late.id],
+    });
+    expect(await balances()).toEqual({ primary: -4, missing: -1, held: 0, deficit: 5 });
+    await expect(prisma.orders.findUnique({
+      where: { id: late.id }, include: { shipment: true, warehouse_batch_order: { include: { lines: true } } },
+    })).resolves.toMatchObject({
+      order_status: 'FULFILLED',
+      payment_status: 'PENDING',
+      shipment: { status: 'DELIVERED' },
+      warehouse_batch_order: { lines: [{ leader_qty: 0, volunteer_qty: 0, customer_qty: 2 }] },
+    });
+
+    const handover = { orderIds: [received.id], volunteerId: volunteer.id };
+    await commands.handover(leader.id, team.id, batch.id, handover);
+    await commands.handover(leader.id, team.id, batch.id, handover);
+    expect(await balances()).toEqual({ primary: 5, missing: -1, held: 5, deficit: 1 });
+    await commands.delivered(volunteer.id, team.id, received.id, 0);
+    expect(await balances()).toEqual({ primary: -4, missing: -1, held: 0, deficit: 5 });
+  }, 20000);
+
   it('counts nine shipped items in sales while excluding them from the next warehouse batch', async () => {
     const suffix = randomUUID().slice(0, 8);
     const [team, volunteer, product] = await Promise.all([

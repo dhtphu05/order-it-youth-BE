@@ -28,6 +28,7 @@ const prisma = {
 const commands = {
   adminDispatch: jest.fn(),
   create: jest.fn(),
+  delivered: jest.fn(),
   reportDeliveryFailure: jest.fn(),
   retryDelivery: jest.fn(),
 };
@@ -65,6 +66,42 @@ describe('team warehouse HTTP boundaries', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     prisma.users.findUnique.mockResolvedValue({ id: subject, role: 'STAFF' });
+  });
+
+  it('validates the explicit delivery-before-handover request before forwarding it', async () => {
+    const post = (body: object) => request(app.getHttpServer())
+      .post(`/api/team/warehouse/orders/${orderId}/delivered`)
+      .set('Authorization', authorization)
+      .query({ teamId })
+      .send(body);
+    commands.delivered.mockResolvedValue({ ok: true });
+    await post({ allowUnrecordedHandover: 'true', expectedDeliveryAttempts: 0 }).expect(400);
+    await post({ allowUnrecordedHandover: true }).expect(400);
+    expect(commands.delivered).not.toHaveBeenCalled();
+    await post({ allowUnrecordedHandover: true, expectedDeliveryAttempts: 0 }).expect(200, { ok: true });
+    expect(commands.delivered).toHaveBeenCalledWith(subject, teamId, orderId, 0, true);
+  });
+
+  it('requires active membership and manager access to read another volunteer’s holdings', async () => {
+    prisma.$transaction.mockImplementation((read) => read(prisma));
+    const route = '/api/team/warehouse/volunteer-holdings';
+    await request(app.getHttpServer()).get(route).query({ teamId }).expect(401);
+    await request(app.getHttpServer()).get(route).set('Authorization', authorization).query({ teamId, volunteerId: 'incorrect' }).expect(400);
+    const get = (volunteerId?: string) => request(app.getHttpServer()).get(route).set('Authorization', authorization)
+      .query({ teamId, ...(volunteerId && { volunteerId }) });
+    prisma.team_members.findFirst.mockResolvedValueOnce(null);
+    await get().expect(403);
+    expect(prisma.team_members.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ user_id: subject, team_id: teamId, role: expect.anything() }),
+    }));
+    prisma.team_members.findFirst.mockResolvedValueOnce({ id: 'manager' }).mockResolvedValueOnce(null);
+    await get(orderId).expect(403);
+    expect(prisma.team_members.findFirst).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: expect.objectContaining({ user_id: subject, team_id: teamId, role: 'MANAGER' }),
+    }));
+    expect(prisma.team_members.findFirst).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      where: expect.objectContaining({ user_id: orderId, team_id: teamId }),
+    }));
   });
 
   it('blocks anonymous requests and stale admin claims before dispatch', async () => {

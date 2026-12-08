@@ -11,9 +11,12 @@ import {
   createTeamWarehouseBatch,
   type CreateTeamWarehouseBatch,
 } from './team-warehouse-command-create';
+import { confirmWarehouseDelivery } from './team-warehouse-command-deliver';
 import {
+  deliveryStateChanged,
   isWarehouseDeliveryOpen,
   warehouseDeliveryAction,
+  warehouseHandoverReconciliationVolunteer,
 } from './team-warehouse-delivery-state';
 import {
   addTeamStock,
@@ -46,14 +49,6 @@ type SettleStock = {
   items: { variantId: string; quantity: number }[];
 };
 const done = { ok: true } as const;
-
-function deliveryStateChanged() {
-  return new ConflictException({
-    error_code: 'DELIVERY_STATE_CHANGED',
-    message:
-      'Tiến độ giao khách đã thay đổi. Hãy tải lại đơn trước khi thao tác.',
-  });
-}
 
 @Injectable()
 export class TeamWarehouseCommands {
@@ -157,8 +152,23 @@ export class TeamWarehouseCommands {
     actorId: string,
     teamId: string,
     batchId: string,
-    { orderIds, volunteerId }: { orderIds: string[]; volunteerId: string },
+    {
+      orderIds,
+      volunteerId,
+      reconcileDeliveredOrderIds = [],
+    }: {
+      orderIds: string[];
+      volunteerId: string;
+      reconcileDeliveredOrderIds?: string[];
+    },
   ) {
+    const handoverOrders = new Set(orderIds);
+    if (reconcileDeliveredOrderIds.some((id) => !handoverOrders.has(id))) {
+      throw new BadRequestException(
+        'Đơn đối soát phải thuộc danh sách bàn giao.',
+      );
+    }
+    const reconciliationOrders = new Set(reconcileDeliveredOrderIds);
     return this.prisma.$transaction(
       async (tx) => {
         await lockWarehouseOrders(tx, orderIds);
@@ -169,8 +179,19 @@ export class TeamWarehouseCommands {
         for (const row of rows) {
           if (row.volunteer_id === volunteerId && row.volunteer_handed_over_at)
             continue;
-          this.assertOpen(row);
+          const reconciling =
+            !!row.order_id && reconciliationOrders.has(row.order_id);
+          if (reconciling) {
+            if (warehouseHandoverReconciliationVolunteer(row) !== volunteerId) {
+              throw new ConflictException(
+                'Chỉ đối soát cho đúng TNV đã giao khách và khi còn đủ hàng để bàn giao.',
+              );
+            }
+          } else {
+            this.assertOpen(row);
+          }
           if (
+            !row.order ||
             row.volunteer_id ||
             row.status !== 'HANDED_OVER' ||
             !row.lines.length ||
@@ -190,29 +211,14 @@ export class TeamWarehouseCommands {
                   variant_id: line.variant_id,
                 },
               },
-              data: { leader_qty: 0, volunteer_qty: line.leader_qty },
+              data: reconciling
+                ? { leader_qty: 0, customer_qty: line.leader_qty }
+                : { leader_qty: 0, volunteer_qty: line.leader_qty },
             });
           }
           const orderId = row.order.id;
-          const assignee = {
-            status: 'ASSIGNED',
-            assigned_user_id: volunteerId,
-            assigned_name: volunteer.full_name,
-            assigned_phone: volunteer.phone,
-          } as const;
-          await tx.shipments.upsert({
-            where: { order_id: orderId },
-            create: { order_id: orderId, ...assignee },
-            update: assignee,
-          });
-          if (row.order.order_status === 'DELIVERY_FAILED') {
-            await tx.orders.update({
-              where: { id: orderId },
-              data: {
-                order_status:
-                  row.order.payment_status === 'SUCCESS' ? 'PAID' : 'CREATED',
-              },
-            });
+          if (!reconciling) {
+            await this.assignHandedOverOrder(tx, row.order, volunteerId, volunteer);
           }
           await tx.warehouse_batch_orders.update({
             where: { id: row.id },
@@ -231,6 +237,7 @@ export class TeamWarehouseCommands {
               batch_id: batchId,
               volunteer_id: volunteerId,
               volunteer_name: volunteer.full_name,
+              ...(reconciling && { after_delivery: true }),
             },
           );
         }
@@ -238,6 +245,33 @@ export class TeamWarehouseCommands {
       },
       { timeout: 30000 },
     );
+  }
+
+  private async assignHandedOverOrder(
+    tx: Transaction,
+    order: NonNullable<Row['order']>,
+    volunteerId: string,
+    volunteer: Awaited<ReturnType<typeof lockMember>>,
+  ) {
+    const assignee = {
+      status: 'ASSIGNED',
+      assigned_user_id: volunteerId,
+      assigned_name: volunteer.full_name,
+      assigned_phone: volunteer.phone,
+    } as const;
+    await tx.shipments.upsert({
+      where: { order_id: order.id },
+      create: { order_id: order.id, ...assignee },
+      update: assignee,
+    });
+    if (order.order_status === 'DELIVERY_FAILED') {
+      await tx.orders.update({
+        where: { id: order.id },
+        data: {
+          order_status: order.payment_status === 'SUCCESS' ? 'PAID' : 'CREATED',
+        },
+      });
+    }
   }
 
   cancelBomb(
@@ -576,56 +610,17 @@ export class TeamWarehouseCommands {
     teamId: string,
     orderId: string,
     expectedDeliveryAttempts?: number,
+    allowUnrecordedHandover = false,
   ) {
-    return this.prisma.$transaction(async (tx) => {
-      const row = await this.holderOrder(tx, actorId, teamId, orderId);
-      if (
-        expectedDeliveryAttempts !== undefined &&
-        row.order?.delivery_attempts !== expectedDeliveryAttempts
-      ) {
-        throw deliveryStateChanged();
-      }
-      if (
-        row.customer_handed_over_at &&
-        !row.order?.deleted_at &&
-        !row.order?.stock_restored_at
-      )
-        return done;
-      this.assertOpen(row);
-      if (warehouseDeliveryAction(row, actorId) !== 'READY')
-        throw deliveryStateChanged();
-      const now = new Date();
-      for (const line of row.lines) {
-        await tx.warehouse_order_lines.update({
-          where: {
-            row_id_variant_id: { row_id: row.id, variant_id: line.variant_id },
-          },
-          data: { volunteer_qty: 0, customer_qty: line.volunteer_qty },
-        });
-      }
-      await tx.orders.update({
-        where: { id: orderId },
-        data: { order_status: 'FULFILLED', fulfilled_at: now },
-      });
-      await tx.shipments.update({
-        where: { order_id: orderId },
-        data: { status: 'DELIVERED', delivered_at: now },
-      });
-      await tx.warehouse_batch_orders.update({
-        where: { id: row.id },
-        data: { customer_handed_over_at: now },
-      });
-      await auditWarehouse(
-        tx,
+    return this.prisma.$transaction((tx) =>
+      confirmWarehouseDelivery(tx, {
         actorId,
-        'TEAM_WAREHOUSE_DELIVERED_CUSTOMER',
+        teamId,
         orderId,
-        {
-          batch_id: row.batch_id,
-        },
-      );
-      return done;
-    });
+        expectedDeliveryAttempts,
+        allowUnrecordedHandover,
+      }),
+    );
   }
 
   async settle(

@@ -21,6 +21,7 @@ import type { DeliveryHistoryDto } from './team-warehouse-delivery-history.dto';
 import type {
   AdminWarehouseBatchesQueryDto,
   AdminWarehousePreviewDto,
+  TeamVolunteerHoldingsQueryDto,
   TeamWarehouseMineQueryDto,
   TeamWarehouseOrdersQueryDto,
   TeamWarehouseSearchDto,
@@ -50,6 +51,7 @@ import {
 import { paidRefusalAudit, paidRefusalDetails } from './team-warehouse-stock';
 import { collectVariantIds, expandOrderItems } from './warehouse-pick-list';
 import { deliveredOrdersWhere } from './warehouse-legacy-policy';
+import { readVolunteerHoldings } from './team-warehouse-volunteer-holdings';
 import {
   readActiveWarehouseTeams,
   readWarehousePreview,
@@ -218,8 +220,13 @@ export class TeamWarehouseReadService {
     };
   }
 
-  async requireMembership(userId: string, teamId: string, managerOnly = false) {
-    const membership = await this.prisma.team_members.findFirst({
+  async requireMembership(
+    userId: string,
+    teamId: string,
+    managerOnly = false,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    const membership = await db.team_members.findFirst({
       where: {
         ...teamMemberScope(teamId),
         user_id: userId,
@@ -231,6 +238,15 @@ export class TeamWarehouseReadService {
       throw new ForbiddenException(
         'Bạn không có quyền truy cập kho của đội này.',
       );
+  }
+
+  volunteerHoldings(actorId: string, { teamId, volunteerId = actorId }: TeamVolunteerHoldingsQueryDto) {
+    return this.prisma.$transaction(async (tx) => {
+      const isOtherVolunteer = volunteerId !== actorId;
+      await this.requireMembership(actorId, teamId, isOtherVolunteer, tx);
+      if (isOtherVolunteer) await this.requireMembership(volunteerId, teamId, false, tx);
+      return readVolunteerHoldings(tx, teamId, volunteerId);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   preview(input: AdminWarehousePreviewDto) {
@@ -487,8 +503,16 @@ export class TeamWarehouseReadService {
       },
     } satisfies Prisma.ordersWhereInput;
     const seller = { seller_user_id: userId };
+    const assignedVolunteerOrder: Prisma.ordersWhereInput = {
+      shipment: { assigned_user_id: userId },
+      OR: [
+        { seller_user_id: { not: null } },
+        { seller_name_snapshot: { not: null } },
+        { warehouse_batch_order: { batch: v2 } },
+      ],
+    };
     let visibility: Prisma.ordersWhereInput = {
-      OR: [seller, warehouseHolder, legacyHolder],
+      OR: [seller, warehouseHolder, legacyHolder, assignedVolunteerOrder],
     };
     if (query.focus === 'DELIVERY') {
       visibility = {

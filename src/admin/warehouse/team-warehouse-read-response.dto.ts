@@ -137,6 +137,18 @@ class WarehouseOrderDto {
   @ApiProperty()
   canDeliver!: boolean;
 
+  @ApiPropertyOptional({ type: Boolean })
+  canRecordDeliveryBeforeHandover?: boolean;
+
+  @ApiPropertyOptional({ type: Boolean })
+  deliveryHandoverPending?: boolean;
+
+  @ApiPropertyOptional({ type: String, format: 'uuid', nullable: true })
+  reconcileHandoverVolunteerId?: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  reconcileHandoverVolunteerName?: string | null;
+
   @ApiProperty()
   canReportDeliveryFailure!: boolean;
 
@@ -165,6 +177,45 @@ export class WarehouseOrderListDto {
 
   @ApiProperty({ type: 'integer', nullable: true })
   totalAmountVnd!: number | null;
+}
+
+class VolunteerHoldingsOrderDto {
+  @ApiProperty()
+  code!: string;
+
+  @ApiProperty({ type: 'integer', minimum: 1 })
+  quantity!: number;
+}
+
+class VolunteerHoldingsItemDto {
+  @ApiProperty()
+  key!: string;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  variantId!: string | null;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty({
+    type: 'integer',
+    description: 'Recorded holdings minus deliveries awaiting handover reconciliation.',
+  })
+  balance!: number;
+
+  @ApiProperty({ type: [VolunteerHoldingsOrderDto] })
+  pendingOrders!: VolunteerHoldingsOrderDto[];
+}
+
+export class VolunteerHoldingsDto {
+  @ApiProperty({ type: [VolunteerHoldingsItemDto] })
+  items!: VolunteerHoldingsItemDto[];
+
+  @ApiProperty({ type: 'integer', minimum: 0 })
+  heldQuantity!: number;
+
+  @ApiProperty({ type: 'integer', minimum: 0 })
+  deficitQuantity!: number;
 }
 
 export class WarehouseBatchDetailDto

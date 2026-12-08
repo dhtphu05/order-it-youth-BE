@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { OrderStatus, shipment_status } from '@prisma/client';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { TeamWarehouseCommands } from './team-warehouse-commands.service';
@@ -15,6 +15,8 @@ function fixture() {
   const order = {
     id: orderId,
     team_id: teamId,
+    seller_user_id: volunteerId as string | null,
+    seller_name_snapshot: 'TNV' as string | null,
     order_status: 'CREATED' as OrderStatus,
     payment_status: 'PENDING' as 'PENDING' | 'SUCCESS',
     payment_method: 'VIETQR',
@@ -32,6 +34,7 @@ function fixture() {
   };
   const row = {
     id: 'warehouse-order',
+    order_id: orderId,
     batch_id: 'batch',
     batch: { workflow_version: 2, team_id: teamId, leader_id: leaderId },
     status: 'HANDED_OVER',
@@ -50,11 +53,12 @@ function fixture() {
       .fn()
       .mockResolvedValue([{ role: 'MANAGER', full_name: 'TNV', phone: null }]),
     warehouse_batch_orders: {
-      findUnique: jest.fn(async () => row),
+      findUnique: jest.fn(async (): Promise<typeof row | null> => row),
       findMany: jest.fn(async () => [row]),
       update: jest.fn(({ data }: { data: object }) => Object.assign(row, data)),
     },
     orders: {
+      findUnique: jest.fn(async () => order),
       update: jest.fn(({ data }) => {
         const attempts = data.delivery_attempts?.increment ?? 0;
         Object.assign(order, {
@@ -315,5 +319,101 @@ describe('team warehouse delivery outcomes', () => {
     expect(row.customer_handed_over_at).toBeInstanceOf(Date);
     expect(tx.warehouse_order_lines.update).toHaveBeenCalledTimes(1);
     expect(tx.audit_logs.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires explicit confirmation and records an early delivery without moving the leader stock', async () => {
+    const { commands, order, row, tx } = fixture();
+    row.volunteer_id = null;
+    row.volunteer_handed_over_at = null;
+    row.lines[0].volunteer_qty = 0;
+    row.lines[0].leader_qty = 2;
+
+    await expect(commands.delivered(volunteerId, teamId, orderId, 0)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(commands.delivered(volunteerId, teamId, orderId, 0, true)).resolves.toEqual({ ok: true });
+    await expect(commands.delivered(volunteerId, teamId, orderId, 0, true)).resolves.toEqual({ ok: true });
+
+    expect(order).toMatchObject({ order_status: 'FULFILLED', payment_status: 'PENDING', shipment: { status: 'DELIVERED' } });
+    expect(row).toMatchObject({ volunteer_id: null, volunteer_handed_over_at: null, customer_handed_over_at: expect.any(Date) });
+    expect(tx.warehouse_order_lines.update).not.toHaveBeenCalled();
+    expect(tx.audit_logs.create).toHaveBeenCalledTimes(1);
+    expect(tx.audit_logs.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      actor_user_id: volunteerId,
+      details: { batch_id: row.batch_id, before_handover: true, volunteer_id: volunteerId },
+    }) });
+  });
+
+  it('records and replays an unbatched TNV sale delivery assigned to the actor', async () => {
+    const { commands, order, tx } = fixture();
+    tx.warehouse_batch_orders.findUnique.mockResolvedValue(null);
+    await expect(commands.delivered(volunteerId, teamId, orderId, 0, true)).resolves.toEqual({ ok: true });
+    await expect(commands.delivered(volunteerId, teamId, orderId, 0, true)).resolves.toEqual({ ok: true });
+    expect(order.shipment.status).toBe('DELIVERED');
+    expect(tx.warehouse_batch_orders.update).not.toHaveBeenCalled();
+    expect(tx.warehouse_order_lines.update).not.toHaveBeenCalled();
+    expect(tx.audit_logs.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not allow early confirmation for someone else, another team, a central order, or a legacy batch', async () => {
+    const { commands, row, tx } = fixture();
+    row.volunteer_id = null;
+    row.volunteer_handed_over_at = null;
+    await expect(commands.delivered(leaderId, teamId, orderId, 0, true)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(commands.delivered(volunteerId, leaderId, orderId, 0, true)).rejects.toBeInstanceOf(ForbiddenException);
+    row.status = 'WAITING';
+    await expect(commands.delivered(volunteerId, teamId, orderId, 0, true)).rejects.toBeInstanceOf(ConflictException);
+    row.status = 'HANDED_OVER';
+    row.batch.workflow_version = 1;
+    await expect(commands.delivered(volunteerId, teamId, orderId, 0, true)).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.orders.update).not.toHaveBeenCalled();
+    expect(tx.audit_logs.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects stale attempts and does not allow a recorded partial handover as an early delivery', async () => {
+    const { commands, order, row, tx } = fixture();
+    row.lines[0].volunteer_qty = 1;
+    order.delivery_attempts = 2;
+
+    await expect(commands.delivered(volunteerId, teamId, orderId, undefined, true)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(commands.delivered(volunteerId, teamId, orderId, 1, true)).rejects.toBeInstanceOf(ConflictException);
+    await expect(commands.delivered(volunteerId, teamId, orderId, 2, true)).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.orders.update).not.toHaveBeenCalled();
+  });
+
+  it('reconciles a delivered order for the original assignee once and keeps delivery intact', async () => {
+    const { commands, order, row, tx } = fixture();
+    row.volunteer_id = null;
+    row.volunteer_handed_over_at = null;
+    row.lines[0].volunteer_qty = 0;
+    row.lines[0].leader_qty = 2;
+    await commands.delivered(volunteerId, teamId, orderId, 0, true);
+    const options = { volunteerId, orderIds: [orderId], reconcileDeliveredOrderIds: [orderId] };
+
+    await expect(commands.handover(leaderId, teamId, row.batch_id, {
+      volunteerId, orderIds: [orderId],
+    })).rejects.toBeInstanceOf(ConflictException);
+    await expect(commands.handover(leaderId, teamId, row.batch_id, { ...options, volunteerId: leaderId })).rejects.toBeInstanceOf(ConflictException);
+    await expect(commands.handover(leaderId, teamId, row.batch_id, options)).resolves.toEqual({ ok: true });
+    await expect(commands.handover(leaderId, teamId, row.batch_id, options)).resolves.toEqual({ ok: true });
+
+    expect(order).toMatchObject({ order_status: 'FULFILLED', shipment: { status: 'DELIVERED', assigned_user_id: volunteerId } });
+    expect(tx.shipments.upsert).not.toHaveBeenCalled();
+    expect(tx.warehouse_order_lines.update).toHaveBeenCalledTimes(1);
+    expect(tx.warehouse_order_lines.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: { leader_qty: 0, customer_qty: 2 },
+    }));
+    expect(tx.warehouse_batch_orders.update.mock.calls[1][0].data).not.toHaveProperty('after_delivery');
+    expect(tx.audit_logs.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({
+      action: 'TEAM_WAREHOUSE_HANDOVER_VOLUNTEER',
+      details: expect.objectContaining({ after_delivery: true, volunteer_id: volunteerId }),
+    }) });
+    expect(tx.audit_logs.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects late handover IDs outside the requested orders before any read or write', async () => {
+    const { commands, row, tx } = fixture();
+    await expect(commands.handover(leaderId, teamId, row.batch_id, {
+      orderIds: [orderId], volunteerId, reconcileDeliveredOrderIds: [leaderId],
+    })).rejects.toBeInstanceOf(BadRequestException);
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
   });
 });

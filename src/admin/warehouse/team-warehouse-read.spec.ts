@@ -54,6 +54,7 @@ describe('team warehouse read model', () => {
     reason = null as string | null,
     attempts = 0,
     actor = 'tnv',
+    awaitingHandover = false,
   } = {}) {
     return readWarehouseOrder({
       ...baseState,
@@ -62,8 +63,8 @@ describe('team warehouse read model', () => {
       batch_id: 'batch',
       code: 'ABC234',
       status: Status.HANDED_OVER,
-      volunteer_id: 'tnv',
-      volunteer_handed_over_at: confirmed ? handedOverAt : null,
+      volunteer_id: awaitingHandover ? null : 'tnv',
+      volunteer_handed_over_at: confirmed && !awaitingHandover ? handedOverAt : null,
       batch: { workflow_version: 2, team_id: teamId },
       order: {
         id: 'order',
@@ -78,7 +79,7 @@ describe('team warehouse read model', () => {
         updated_at: handedOverAt,
         payments: [],
       },
-      lines: [{ quantity: 5, volunteer_qty: quantity }],
+      lines: [{ quantity: 5, volunteer_qty: awaitingHandover ? 0 : quantity, leader_qty: awaitingHandover ? 5 : 0 }],
     } as any, actor);
   }
 
@@ -100,6 +101,22 @@ describe('team warehouse read model', () => {
     expect(readDelivery({ quantity: 4 })).toMatchObject({
       phase: 'AT_VOLUNTEER',
       deliveryStatus: 'WAITING_HANDOVER',
+    });
+  });
+
+  it('offers only the explicit early delivery action to the assigned TNV while the leader holds the goods', () => {
+    expect(readDelivery({ awaitingHandover: true })).toMatchObject({
+      phase: 'AT_LEADER',
+      deliveryStatus: 'WAITING_HANDOVER',
+      canDeliver: false,
+      canRecordDeliveryBeforeHandover: true,
+      canReportDeliveryFailure: false,
+    });
+    expect(readDelivery({ awaitingHandover: true, actor: 'other' })).toMatchObject({
+      canRecordDeliveryBeforeHandover: false,
+    });
+    expect(readDelivery({ awaitingHandover: true, status: OrderStatus.FULFILLED, shipmentStatus: 'DELIVERED' })).toMatchObject({
+      canRecordDeliveryBeforeHandover: false,
     });
   });
 
@@ -191,6 +208,30 @@ describe('team warehouse read model', () => {
         lines: [],
       } as any),
     ).toMatchObject({ paymentMethod: null });
+  });
+
+  it('requires the historical handover to match the volunteer who delivered', () => {
+    const order = {
+      id: 'order',
+      code: 'ABC234',
+      seller_user_id: 'seller',
+      order_status: 'FULFILLED',
+      shipment: { assigned_user_id: 'tnv', status: 'DELIVERED' },
+      fulfilled_at: handedOverAt,
+      updated_at: handedOverAt,
+      payments: [],
+    } as any;
+    const receipt = {
+      status: Status.HANDED_OVER,
+      handed_over_at: handedOverAt,
+      recipient_id: 'other',
+      batch: { workflow_version: 1 },
+    };
+
+    expect(readUnbatchedOrder(order, null, [], 'tnv', receipt))
+      .toMatchObject({ deliveryHandoverPending: true });
+    expect(readUnbatchedOrder(order, null, [], 'tnv', { ...receipt, recipient_id: 'tnv' }))
+      .toMatchObject({ deliveryHandoverPending: false });
   });
 
   it('classifies handover phases separately from payment', () => {
@@ -381,6 +422,14 @@ describe('team warehouse delivery query and history', () => {
           status: 'HANDED_OVER',
           batch: { workflow_version: 1 },
         },
+      },
+      {
+        shipment: { assigned_user_id: 'tnv' },
+        OR: [
+          { seller_user_id: { not: null } },
+          { seller_name_snapshot: { not: null } },
+          { warehouse_batch_order: { batch: { workflow_version: 2 } } },
+        ],
       },
     ]);
     expect(where).toHaveProperty(

@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import type { OrderStatus, shipment_status } from '@prisma/client';
 
 type Custody = {
@@ -13,23 +14,35 @@ type OpenOrder = {
   stock_restored_at: Date | null;
 };
 
+type ShipmentOrder = OpenOrder & {
+  shipment: {
+    status: shipment_status;
+    assigned_user_id: string | null;
+  } | null;
+};
+
+type OrderTeam = { team_id: string | null };
+
 type OrderRow = {
   bombed_at: Date | null;
   customer_handed_over_at: Date | null;
   order: OpenOrder | null;
 };
 
-type DeliveryRow = Custody &
-  OrderRow & {
-    order:
-      | (OpenOrder & {
-          shipment: {
-            status: shipment_status;
-            assigned_user_id: string | null;
-          } | null;
-        })
-      | null;
+type UnconfirmedHandover = Omit<Custody, 'lines'> &
+  Omit<OrderRow, 'order'> & {
+    batch: OrderTeam & { workflow_version: number };
   };
+
+type DeliveryRow = Custody & OrderRow & { order: ShipmentOrder | null };
+
+export function deliveryStateChanged() {
+  return new ConflictException({
+    error_code: 'DELIVERY_STATE_CHANGED',
+    message:
+      'Tiến độ giao khách đã thay đổi. Hãy tải lại đơn trước khi thao tác.',
+  });
+}
 
 export function hasCompleteWarehouseHandover(row: Custody): boolean {
   return Boolean(
@@ -53,6 +66,76 @@ export function isWarehouseDeliveryOpen(row: OrderRow): boolean {
       row.order.order_status !== 'CANCELLED' &&
       row.order.order_status !== 'FULFILLED',
   );
+}
+
+function awaitsVolunteerHandover(
+  row: UnconfirmedHandover,
+  teamId: string | null,
+) {
+  return Boolean(
+    teamId &&
+      row.batch.workflow_version === 2 &&
+      row.batch.team_id === teamId &&
+      row.status === 'HANDED_OVER' &&
+      !row.bombed_at &&
+      !row.volunteer_id &&
+      !row.volunteer_handed_over_at,
+  );
+}
+
+export function canRecordDeliveryBeforeHandover(
+  order:
+    | (ShipmentOrder &
+        OrderTeam & {
+          seller_user_id: string | null;
+          seller_name_snapshot: string | null;
+        })
+    | null,
+  actorId: string | null,
+  row?: UnconfirmedHandover | null,
+): boolean {
+  if (
+    !actorId ||
+    !order?.team_id ||
+    order.shipment?.assigned_user_id !== actorId ||
+    !isWarehouseDeliveryOpen({
+      order,
+      bombed_at: row?.bombed_at ?? null,
+      customer_handed_over_at: row?.customer_handed_over_at ?? null,
+    }) ||
+    order.order_status === 'DELIVERY_FAILED' ||
+    (order.shipment.status !== 'ASSIGNED' &&
+      order.shipment.status !== 'IN_TRANSIT')
+  )
+    return false;
+
+  return row
+    ? awaitsVolunteerHandover(row, order.team_id)
+    : Boolean(order.seller_user_id || order.seller_name_snapshot);
+}
+
+export function warehouseHandoverReconciliationVolunteer(
+  row: UnconfirmedHandover & {
+    order: (ShipmentOrder & OrderTeam) | null;
+    lines: { quantity: number; leader_qty: number }[];
+  },
+): string | null {
+  const { order, lines } = row;
+  if (
+    order?.order_status !== 'FULFILLED' ||
+    order.shipment?.status !== 'DELIVERED' ||
+    order.deleted_at ||
+    order.stock_restored_at ||
+    !row.customer_handed_over_at ||
+    !awaitsVolunteerHandover(row, order.team_id) ||
+    !lines.length ||
+    lines.some(
+      (line) => line.quantity <= 0 || line.leader_qty !== line.quantity,
+    )
+  )
+    return null;
+
+  return order.shipment.assigned_user_id;
 }
 
 export function warehouseDeliveryAction(

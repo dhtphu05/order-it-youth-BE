@@ -31,6 +31,7 @@ import {
   ReportWarehouseDeliveryFailureDto,
   ReportWarehousePaidRefusalDto,
   SettleWarehouseStockDto,
+  TeamVolunteerHoldingsQueryDto,
   TeamWarehouseMineQueryDto,
   TeamWarehouseOrdersQueryDto,
   TeamWarehousePageDto,
@@ -43,6 +44,7 @@ import {
 import { TeamWarehouseCommands } from './team-warehouse-commands.service';
 import { DeliveryHistoryDto } from './team-warehouse-delivery-history.dto';
 import {
+  VolunteerHoldingsDto,
   WarehouseBatchDetailDto,
   WarehouseOrderListDto,
 } from './team-warehouse-read-response.dto';
@@ -271,6 +273,15 @@ export class TeamWarehouseController {
     return this.read.mine(query, user.id);
   }
 
+  @Get('volunteer-holdings')
+  @ApiOkResponse({ type: VolunteerHoldingsDto })
+  volunteerHoldings(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: TeamVolunteerHoldingsQueryDto,
+  ) {
+    return this.read.volunteerHoldings(user.id, query);
+  }
+
   @Get('orders/:id/delivery-history')
   @ApiOkResponse({ type: DeliveryHistoryDto })
   deliveryHistory(
@@ -295,6 +306,7 @@ export class TeamWarehouseController {
       teamId,
       id,
       input?.expectedDeliveryAttempts,
+      input?.allowUnrecordedHandover,
     );
   }
 

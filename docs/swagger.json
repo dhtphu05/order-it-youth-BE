@@ -3069,6 +3069,51 @@
         ]
       }
     },
+    "/api/team/warehouse/volunteer-holdings": {
+      "get": {
+        "operationId": "TeamWarehouseController_volunteerHoldings",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "volunteerId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolunteerHoldingsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Team – Warehouse"
+        ]
+      }
+    },
     "/api/team/warehouse/orders/{id}/delivery-history": {
       "get": {
         "operationId": "TeamWarehouseController_deliveryHistory",
@@ -6723,6 +6768,21 @@
           "canDeliver": {
             "type": "boolean"
           },
+          "canRecordDeliveryBeforeHandover": {
+            "type": "boolean"
+          },
+          "deliveryHandoverPending": {
+            "type": "boolean"
+          },
+          "reconcileHandoverVolunteerId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "reconcileHandoverVolunteerName": {
+            "type": "string",
+            "nullable": true
+          },
           "canReportDeliveryFailure": {
             "type": "boolean"
           },
@@ -7065,6 +7125,79 @@
           "totalAmountVnd"
         ]
       },
+      "VolunteerHoldingsOrderDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "code",
+          "quantity"
+        ]
+      },
+      "VolunteerHoldingsItemDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "variantId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "balance": {
+            "type": "integer",
+            "description": "Recorded holdings minus deliveries awaiting handover reconciliation."
+          },
+          "pendingOrders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VolunteerHoldingsOrderDto"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "variantId",
+          "name",
+          "balance",
+          "pendingOrders"
+        ]
+      },
+      "VolunteerHoldingsDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VolunteerHoldingsItemDto"
+            }
+          },
+          "heldQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deficitQuantity": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "heldQuantity",
+          "deficitQuantity"
+        ]
+      },
       "HandoverTeamWarehouseBatchDto": {
         "type": "object",
         "properties": {
@@ -7078,6 +7211,15 @@
           "volunteerId": {
             "type": "string",
             "format": "uuid"
+          },
+          "reconcileDeliveredOrderIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 200
           }
         },
         "required": [
@@ -7165,6 +7307,9 @@
             "type": "number",
             "minimum": 0,
             "maximum": 2147483647
+          },
+          "allowUnrecordedHandover": {
+            "type": "boolean"
           }
         }
       },

@@ -60,6 +60,13 @@ export class TeamWarehouseScopeDto {
   teamId!: string;
 }
 
+export class TeamVolunteerHoldingsQueryDto extends TeamWarehouseScopeDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsUUID()
+  volunteerId?: string;
+}
+
 export class AdminWarehouseStockQueryDto {
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
@@ -291,6 +298,20 @@ export class HandoverTeamWarehouseBatchDto extends WarehouseOrderIdsDto {
   @ApiProperty({ format: 'uuid' })
   @IsUUID()
   volunteerId!: string;
+
+  @ApiPropertyOptional({
+    type: 'array',
+    items: { type: 'string', format: 'uuid' },
+    minItems: 1,
+    maxItems: maxRows,
+  })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(maxRows)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  reconcileDeliveredOrderIds?: string[];
 }
 
 export class CancelWarehouseBombDto {
@@ -328,11 +349,19 @@ export class ReportWarehouseDeliveryFailureDto extends WarehouseDeliveryAttemptD
 
 export class ConfirmWarehouseDeliveryDto {
   @ApiPropertyOptional({ minimum: 0, maximum: maxQuantity })
-  @ValidateIf((_, value: unknown) => value !== undefined)
+  @ValidateIf(
+    (input: ConfirmWarehouseDeliveryDto, value: unknown) =>
+      value !== undefined || input.allowUnrecordedHandover === true,
+  )
   @IsInt()
   @Min(0)
   @Max(maxQuantity)
   expectedDeliveryAttempts?: number;
+
+  @ApiPropertyOptional({ type: Boolean })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsBoolean()
+  allowUnrecordedHandover?: boolean;
 }
 
 export class WarehouseDeliveryResultDto {
