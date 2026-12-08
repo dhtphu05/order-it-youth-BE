@@ -1,5 +1,6 @@
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { TeamOrdersService } from '../team/team-orders.service';
 import { TeamShipmentsService } from '../team/team-shipments.service';
@@ -149,5 +150,38 @@ describe('unfiltered lists remain compatible', () => {
     const { prisma, warehouse } = setup();
     await warehouse.orders({ teamId, page: 1, limit: 10 }, 'leader-id');
     expect(prisma.warehouse_batch_orders.findMany.mock.calls[0][0].where.AND).toEqual([{}, {}]);
+  });
+});
+
+describe('completed delivery with other order filters', () => {
+  it.each([AdminOrderListQueryDto, TeamOrderListQueryDto])('keeps search, payment, totals and existing scope for %p', async (QueryDto) => {
+    const { prisma, admin, team } = setup();
+    const query = plainToInstance(QueryDto, {
+      deliveryStatus: 'DELIVERED', q: 'abc', paymentStatus: 'PENDING', page: 3, limit: 10,
+    });
+    expect(validateSync(query)).toEqual([]);
+    if (query instanceof AdminOrderListQueryDto) await admin.list(query);
+    else await team.listOrdersForTeams([teamId], query);
+
+    const where = sameWhere(prisma, 'orders') as Prisma.ordersWhereInput;
+    expect(where).toMatchObject({
+      deleted_at: null,
+      ...(query instanceof TeamOrderListQueryDto && { team_id: { in: [teamId] } }),
+      payment_status: 'PENDING',
+    });
+    expect(where.OR).toContainEqual({
+      code: { contains: 'abc', mode: 'insensitive' },
+    });
+    expect(where).toHaveProperty(
+      'AND.0',
+      expect.objectContaining({
+        order_status: { not: 'CANCELLED' },
+        warehouse_batch_order: { isNot: { bombed_at: { not: null } } },
+      }),
+    );
+    expect(where).toHaveProperty(
+      'AND.0.OR',
+      expect.arrayContaining([{ shipment: { status: 'DELIVERED' } }]),
+    );
   });
 });

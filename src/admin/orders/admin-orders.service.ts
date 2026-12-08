@@ -17,6 +17,7 @@ import { OrdersService } from '../../orders/orders.service';
 import { TeamWarehouseCommands } from '../warehouse/team-warehouse-commands.service';
 import {
   assertLegacyFulfilment,
+  deliveredOrdersWhere,
   describeOrderDelivery,
   isVolunteerSale,
   orderDeliveryWarehouseSelection,
@@ -66,6 +67,9 @@ export class AdminOrdersService {
     }
     if (query.paymentMethod) {
       where.payment_method = query.paymentMethod === 'CASH' ? 'CASH' : { in: ['VIETQR', 'MANUAL_TRANSFER'] };
+    }
+    if (query.deliveryStatus === 'DELIVERED') {
+      where.AND = [deliveredOrdersWhere];
     }
     if (query.fulfillmentType) {
       where.fulfillment_type = query.fulfillmentType;

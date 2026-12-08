@@ -32,7 +32,7 @@ const maxRows = 200;
 const candidatePaymentStatuses = ['PENDING', 'SUCCESS'] as const;
 const dispatchActions = ['DISPATCH', 'NEEDS_STOCK', 'READY'] as const;
 const settlementActions = ['RETURN_CENTRAL', 'WRITE_OFF_DAMAGED'] as const;
-const mineFocusOptions = ['DELIVERY', 'PAYMENT', 'ALL'] as const;
+const mineFocusOptions = ['DELIVERY', 'PAYMENT', 'COMPLETED', 'ALL'] as const;
 export const warehousePhases = [
   'AT_CENTRAL',
   'NEEDS_STOCK',

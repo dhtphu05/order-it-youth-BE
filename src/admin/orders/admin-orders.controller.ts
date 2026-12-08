@@ -69,7 +69,7 @@ export class AdminOrdersController {
   @ApiOperation({
     summary: 'List orders',
     description:
-      'Get a paginated list of orders with filters for payment status, fulfillment type, search keyword and date range.',
+      'Get a paginated list of orders with filters for payment, completed deliveries, fulfillment type, search keyword and date range.',
   })
   @ApiQuery({
     name: 'page',

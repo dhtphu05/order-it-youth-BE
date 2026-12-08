@@ -3,10 +3,12 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import {
   OrderStatus,
+  type Prisma,
   warehouse_handover_status as Status,
 } from '@prisma/client';
 import {
   RecoverWarehouseOrderDto,
+  TeamWarehouseMineQueryDto,
   TeamWarehouseOrdersQueryDto,
 } from './team-warehouse-dto';
 import {
@@ -331,6 +333,61 @@ describe('team warehouse delivery query and history', () => {
         lines: { every: { volunteer_qty: { equals: db.warehouse_order_lines.fields.quantity } } },
       },
     });
+  });
+
+  it('filters my completed orders and totals before paging without dropping ownership or search', async () => {
+    const { db, service } = fixture();
+    const query = plainToInstance(TeamWarehouseMineQueryDto, {
+      teamId,
+      focus: 'COMPLETED',
+      page: '2',
+      limit: '10',
+      q: 'ABC',
+      paymentMethod: 'CASH',
+    });
+    await expect(validate(query)).resolves.toEqual([]);
+    await service.mine(query, 'tnv');
+    const calls = db.orders.findMany.mock.calls as [Prisma.ordersFindManyArgs][];
+    const { where, skip, take } = calls[0][0];
+    expect(db.orders.aggregate).toHaveBeenCalledWith({
+      where,
+      _count: true,
+      _sum: { grand_total_vnd: true },
+    });
+    expect([skip, take]).toEqual([10, 10]);
+    expect(where).toMatchObject({
+      team_id: teamId,
+      deleted_at: null,
+      payment_method: 'CASH',
+      order_status: { not: OrderStatus.CANCELLED },
+      warehouse_batch_order: { isNot: { bombed_at: { not: null } } },
+      OR: [
+        { order_status: OrderStatus.FULFILLED },
+        { shipment: { status: 'DELIVERED' } },
+        { warehouse_batch_order: { customer_handed_over_at: { not: null } } },
+      ],
+    });
+    expect(where).toHaveProperty('AND.0.OR', [
+      { seller_user_id: 'tnv' },
+      {
+        warehouse_batch_order: {
+          volunteer_id: 'tnv',
+          batch: { workflow_version: 2 },
+        },
+      },
+      {
+        warehouse_batch_order: {
+          recipient_id: 'tnv',
+          status: 'HANDED_OVER',
+          batch: { workflow_version: 1 },
+        },
+      },
+    ]);
+    expect(where).toHaveProperty(
+      'AND.1.OR',
+      expect.arrayContaining([{ code: { contains: 'ABC', mode: 'insensitive' } }]),
+    );
+    expect(where).not.toHaveProperty('payment_status');
   });
 
   it('uses the order scope and approved audit actions for team history, exposing only safe fields', async () => {

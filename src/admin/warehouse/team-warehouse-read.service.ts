@@ -49,6 +49,7 @@ import {
 } from './team-warehouse-read-stock';
 import { paidRefusalAudit, paidRefusalDetails } from './team-warehouse-stock';
 import { collectVariantIds, expandOrderItems } from './warehouse-pick-list';
+import { deliveredOrdersWhere } from './warehouse-legacy-policy';
 import {
   readActiveWarehouseTeams,
   readWarehousePreview,
@@ -527,6 +528,7 @@ export class TeamWarehouseReadService {
       team_id: query.teamId,
       deleted_at: null,
       ...(query.paymentMethod && { payment_method: query.paymentMethod === 'CASH' ? 'CASH' : { in: ['VIETQR', 'MANUAL_TRANSFER'] } }),
+      ...(query.focus === 'COMPLETED' && deliveredOrdersWhere),
       AND: [visibility, searchWarehouseOrders(query.q)],
     };
     const [totals, rows] = await this.prisma.$transaction([

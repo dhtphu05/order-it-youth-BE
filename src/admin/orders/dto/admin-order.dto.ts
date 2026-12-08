@@ -38,6 +38,11 @@ export class AdminOrderListQueryDto extends PaginationQueryDto {
   paymentMethod?: 'CASH' | 'TRANSFER';
 
   @IsOptional()
+  @IsIn(['DELIVERED'])
+  @ApiPropertyOptional({ enum: ['DELIVERED'] })
+  deliveryStatus?: 'DELIVERED';
+
+  @IsOptional()
   @IsEnum(fulfillment_type)
   @ApiPropertyOptional({
     description: 'Filter by fulfillment type.',

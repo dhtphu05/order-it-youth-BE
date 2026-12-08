@@ -6,6 +6,18 @@ export const teamWarehouseOrderFilter = {
   warehouse_batch_order: { is: { batch: { workflow_version: 2 } } },
 } satisfies Prisma.ordersWhereInput;
 
+// Match the DELIVERED badge for both current warehouse and legacy orders.
+export const deliveredOrdersWhere = {
+  deleted_at: null,
+  order_status: { not: OrderStatus.CANCELLED },
+  warehouse_batch_order: { isNot: { bombed_at: { not: null } } },
+  OR: [
+    { order_status: OrderStatus.FULFILLED },
+    { shipment: { status: shipment_status.DELIVERED } },
+    { warehouse_batch_order: { customer_handed_over_at: { not: null } } },
+  ],
+} satisfies Prisma.ordersWhereInput;
+
 export const orderDeliveryWarehouseSelection = {
   id: true,
   batch_id: true,

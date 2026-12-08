@@ -33,6 +33,11 @@ export class TeamOrderListQueryDto {
   @IsIn(['CASH', 'TRANSFER'])
   paymentMethod?: 'CASH' | 'TRANSFER';
 
+  @ApiPropertyOptional({ enum: ['DELIVERED'] })
+  @IsOptional()
+  @IsIn(['DELIVERED'])
+  deliveryStatus?: 'DELIVERED';
+
   @IsOptional()
   @IsEnum(fulfillment_type)
   fulfillmentType?: fulfillment_type;

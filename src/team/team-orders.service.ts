@@ -8,6 +8,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { TeamOrderListQueryDto } from './dto/team-order-list-query.dto';
 import { TeamOrderResponseDto } from './dto/team-order-response.dto';
 import {
+  deliveredOrdersWhere,
   describeOrderDelivery,
   orderDeliveryWarehouseSelection,
 } from '../admin/warehouse/warehouse-legacy-policy';
@@ -94,6 +95,7 @@ export class TeamOrdersService {
       limit = 30,
       paymentStatus,
       paymentMethod,
+      deliveryStatus,
       fulfillmentType,
       q,
       from,
@@ -121,6 +123,10 @@ export class TeamOrdersService {
 
     if (paymentMethod) {
       where.payment_method = paymentMethod === 'CASH' ? 'CASH' : { in: ['VIETQR', 'MANUAL_TRANSFER'] };
+    }
+
+    if (deliveryStatus === 'DELIVERED') {
+      where.AND = [deliveredOrdersWhere];
     }
 
     if (fulfillmentType) {
