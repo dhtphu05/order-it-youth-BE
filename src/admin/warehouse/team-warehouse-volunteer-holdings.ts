@@ -70,7 +70,7 @@ export async function readVolunteerHoldings(
   teamId: string,
   volunteerId: string,
 ) {
-  const [held, delivered] = await Promise.all([
+  const [held, delivered, pooled] = await Promise.all([
     db.warehouse_order_lines.findMany({
       where: {
         volunteer_qty: { gt: 0 },
@@ -93,6 +93,16 @@ export async function readVolunteerHoldings(
             batch: { select: { workflow_version: true } },
             lines: { select: { variant_id: true, name: true, quantity: true } },
           },
+        },
+      },
+    }),
+    db.warehouse_volunteer_pool.findMany({
+      where: { team_id: teamId, volunteer_id: volunteerId, quantity: { not: 0 } },
+      select: {
+        variant_id: true,
+        quantity: true,
+        variant: {
+          select: { sku: true, option1: true, option2: true, product: { select: { name: true } } },
         },
       },
     }),
@@ -129,7 +139,15 @@ export async function readVolunteerHoldings(
   );
   const totals = new Map<string, VolunteerHolding>();
 
-  for (const line of held) {
+  const credits = [
+    ...held,
+    ...pooled.map(({ variant_id, quantity, variant }) => ({
+      variant_id,
+      name: warehouseVariantName(variant),
+      volunteer_qty: quantity,
+    })),
+  ];
+  for (const line of credits) {
     const key = `variant:${line.variant_id}`;
     const previous = totals.get(key);
     totals.set(key, {

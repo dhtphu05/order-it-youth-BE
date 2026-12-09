@@ -12,6 +12,7 @@ import {
 import {
   auditWarehouse,
   lockMember,
+  lockSupplyTeam,
   lockWarehouseOrders,
 } from './team-warehouse-stock';
 
@@ -80,6 +81,7 @@ export async function confirmWarehouseDelivery(
   if (row && (row.batch.workflow_version !== 2 || !row.batch.leader_id)) {
     throw deliveryStateChanged();
   }
+  await lockSupplyTeam(tx, teamId);
   await lockMember(tx, teamId, actorId);
 
   if (

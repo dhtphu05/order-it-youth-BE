@@ -9,6 +9,8 @@ import { WarehouseController } from './warehouse.controller';
 import { WarehouseService } from './warehouse.service';
 import { OrderPreparationController } from './order-preparation.controller';
 import { OrderPreparationService } from './order-preparation.service';
+import { AdminWarehouseSupplyController, TeamWarehouseSupplyController } from './warehouse-supply.controller';
+import { WarehouseSupplyService } from './warehouse-supply.service';
 
 @Module({
   controllers: [
@@ -16,12 +18,15 @@ import { OrderPreparationService } from './order-preparation.service';
     AdminTeamWarehouseController,
     TeamWarehouseController,
     OrderPreparationController,
+    AdminWarehouseSupplyController,
+    TeamWarehouseSupplyController,
   ],
   providers: [
     WarehouseService,
     TeamWarehouseReadService,
     TeamWarehouseCommands,
     OrderPreparationService,
+    WarehouseSupplyService,
   ],
   exports: [TeamWarehouseCommands],
 })

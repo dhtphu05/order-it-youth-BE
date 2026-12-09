@@ -9,6 +9,7 @@ import {
   allocationForLine,
   auditWarehouse,
   lockMember,
+  lockSupplyTeam,
   lockTeamStock,
   lockWarehouseOrders,
   registerWarehouseRequest,
@@ -210,6 +211,7 @@ export async function createTeamWarehouseBatch(
     throw new BadRequestException('Chọn ít nhất một đơn để chốt đợt.');
   }
   await lockWarehouseOrders(tx, orderIds);
+  await lockSupplyTeam(tx, teamId);
   const leader = await lockMember(tx, teamId, leaderId, true);
   const orders = await tx.orders.findMany({
     where: { ...where, id: { in: orderIds } },
@@ -227,6 +229,23 @@ export async function createTeamWarehouseBatch(
       if (previousBatch) return { id: previousBatch.id };
     }
     throw selectionChanged();
+  }
+
+  const unbatchedCodes = orders.filter(order => !order.warehouse_batch_order).map(order => order.code);
+  if (unbatchedCodes.length) {
+    const [planned] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM warehouse_supply_plans
+      WHERE team_id = ${teamId}::uuid
+        AND (snapshot -> 'orderCodes') ?| ARRAY(
+          SELECT jsonb_array_elements_text(${JSON.stringify(unbatchedCodes)}::jsonb)
+        )
+      LIMIT 1
+    `;
+    if (planned) {
+      throw new ConflictException(
+        'Có đơn đã tính trong phiếu lấy hàng theo mốc giờ. Tiếp tục bàn giao theo số món của đội.',
+      );
+    }
   }
 
   const owner = { team_id: teamId, leader_id: leaderId };

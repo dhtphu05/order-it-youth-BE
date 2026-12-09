@@ -11,15 +11,18 @@ function dbWith({
   held = [],
   delivered = [],
   catalog = [],
+  pool = [],
 }: {
   held?: unknown[];
   delivered?: unknown[];
   catalog?: unknown[];
+  pool?: unknown[];
 } = {}) {
   const db = {
     warehouse_order_lines: { findMany: jest.fn().mockResolvedValue(held) },
     orders: { findMany: jest.fn().mockResolvedValue(delivered) },
     product_variants: { findMany: jest.fn().mockResolvedValue(catalog) },
+    warehouse_volunteer_pool: { findMany: jest.fn().mockResolvedValue(pool) },
   };
   return { db, tx: db as unknown as Prisma.TransactionClient };
 }
@@ -33,6 +36,18 @@ const item = (variant_id: string, quantity: number) => ({
 });
 
 describe('readVolunteerHoldings', () => {
+  it('adds pooled receipts once and deducts an unbatched delivery from the same SKU', async () => {
+    const { tx } = dbWith({
+      pool: [{ variant_id: breadId, quantity: 5, variant: { product: { name: 'Bánh mì' } } }],
+      delivered: [{ code: 'OUTSIDE', items: [item(breadId, 3)], warehouse_batch_order: null }],
+    });
+    expect(await readVolunteerHoldings(tx, teamId, volunteerId)).toMatchObject({
+      items: [{ variantId: breadId, balance: 2 }],
+      heldQuantity: 2,
+      deficitQuantity: 0,
+    });
+  });
+
   it('scopes stock and unsettled deliveries to the TNV, and excludes recorded handovers', async () => {
     const { db, tx } = dbWith();
     await expect(

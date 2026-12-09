@@ -2072,6 +2072,447 @@
         ]
       }
     },
+    "/api/admin/warehouse/supply/preview": {
+      "get": {
+        "operationId": "AdminWarehouseSupplyController_preview",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "leaderId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "cutoff",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseSupplyPreviewDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin – Warehouse supply"
+        ]
+      }
+    },
+    "/api/admin/warehouse/supply/plans": {
+      "get": {
+        "operationId": "AdminWarehouseSupplyController_plans",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "leaderId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseSupplyPlansDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin – Warehouse supply"
+        ]
+      },
+      "post": {
+        "operationId": "AdminWarehouseSupplyController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWarehouseSupplyPlanDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseSupplyCreatedDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin – Warehouse supply"
+        ]
+      }
+    },
+    "/api/admin/warehouse/supply/plans/{id}/receive": {
+      "post": {
+        "operationId": "AdminWarehouseSupplyController_receive",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiveWarehouseSupplyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseDeliveryResultDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Admin – Warehouse supply"
+        ]
+      }
+    },
+    "/api/team/warehouse/supply/plans": {
+      "get": {
+        "operationId": "TeamWarehouseSupplyController_plans",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseSupplyPlansDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Team – Warehouse supply"
+        ]
+      }
+    },
+    "/api/team/warehouse/supply/plans/{id}/accept": {
+      "post": {
+        "operationId": "TeamWarehouseSupplyController_accept",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptWarehouseSupplyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseDeliveryResultDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Team – Warehouse supply"
+        ]
+      }
+    },
+    "/api/team/warehouse/supply/stock": {
+      "get": {
+        "operationId": "TeamWarehouseSupplyController_stock",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseSupplyStockDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Team – Warehouse supply"
+        ]
+      }
+    },
+    "/api/team/warehouse/supply/handover": {
+      "post": {
+        "operationId": "TeamWarehouseSupplyController_handover",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoverWarehouseSupplyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseDeliveryResultDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Team – Warehouse supply"
+        ]
+      }
+    },
+    "/api/team/warehouse/supply/volunteer-stock": {
+      "get": {
+        "operationId": "TeamWarehouseSupplyController_volunteerStock",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "volunteerId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseSupplyStockDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Team – Warehouse supply"
+        ]
+      }
+    },
+    "/api/team/warehouse/supply/return": {
+      "post": {
+        "operationId": "TeamWarehouseSupplyController_returnStock",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoverWarehouseSupplyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseDeliveryResultDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "tags": [
+          "Team – Warehouse supply"
+        ]
+      }
+    },
     "/api/admin/warehouse/team-flow/options": {
       "get": {
         "operationId": "AdminTeamWarehouseController_options",
@@ -6878,6 +7319,377 @@
           "centralRequired"
         ]
       },
+      "WarehouseSupplyPreviewDto": {
+        "type": "object",
+        "properties": {
+          "cutoff": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "orderCount": {
+            "type": "integer"
+          },
+          "orderCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "invalidOrderCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseSupplyPreviewLineDto"
+            }
+          },
+          "reconciliation": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseSupplyReconciliationDto"
+            }
+          }
+        },
+        "required": [
+          "cutoff",
+          "orderCount",
+          "orderCodes",
+          "invalidOrderCodes",
+          "version",
+          "lines",
+          "reconciliation"
+        ]
+      },
+      "WarehouseSupplyPreviewLineDto": {
+        "type": "object",
+        "properties": {
+          "variantId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "demand": {
+            "type": "integer"
+          },
+          "volunteerHeld": {
+            "type": "integer"
+          },
+          "legacyCovered": {
+            "type": "integer"
+          },
+          "teamAvailable": {
+            "type": "integer"
+          },
+          "incoming": {
+            "type": "integer"
+          },
+          "required": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "variantId",
+          "name",
+          "sku",
+          "demand",
+          "volunteerHeld",
+          "legacyCovered",
+          "teamAvailable",
+          "incoming",
+          "required"
+        ]
+      },
+      "WarehouseSupplyReconciliationDto": {
+        "type": "object",
+        "properties": {
+          "variantId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "variantId",
+          "name",
+          "quantity"
+        ]
+      },
+      "WarehouseSupplyPlansDto": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseSupplyPlanDto"
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "WarehouseSupplyPlanDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "cutoff": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closed": {
+            "type": "boolean"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseSupplyPlanLineDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "cutoff",
+          "createdAt",
+          "closed",
+          "lines"
+        ]
+      },
+      "WarehouseSupplyPlanLineDto": {
+        "type": "object",
+        "properties": {
+          "variantId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "ordered": {
+            "type": "integer"
+          },
+          "received": {
+            "type": "integer"
+          },
+          "accepted": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "variantId",
+          "name",
+          "sku",
+          "ordered",
+          "received",
+          "accepted"
+        ]
+      },
+      "CreateWarehouseSupplyPlanDto": {
+        "type": "object",
+        "properties": {
+          "teamId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "leaderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cutoff": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "expectedVersion": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "teamId",
+          "leaderId",
+          "cutoff",
+          "name",
+          "expectedVersion",
+          "requestId"
+        ]
+      },
+      "WarehouseSupplyCreatedDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "ReceiveWarehouseSupplyDto": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseSupplyQuantityDto"
+            }
+          },
+          "close": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "requestId",
+          "items"
+        ]
+      },
+      "WarehouseSupplyQuantityDto": {
+        "type": "object",
+        "properties": {
+          "variantId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "variantId",
+          "quantity"
+        ]
+      },
+      "AcceptWarehouseSupplyDto": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "minItems": 1,
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseSupplyQuantityDto"
+            }
+          }
+        },
+        "required": [
+          "requestId",
+          "items"
+        ]
+      },
+      "WarehouseSupplyStockDto": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseSupplyStockLineDto"
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "WarehouseSupplyStockLineDto": {
+        "type": "object",
+        "properties": {
+          "variantId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "available": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "variantId",
+          "name",
+          "sku",
+          "available"
+        ]
+      },
+      "HandoverWarehouseSupplyDto": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "minItems": 1,
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseSupplyQuantityDto"
+            }
+          },
+          "volunteerId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "requestId",
+          "items",
+          "volunteerId"
+        ]
+      },
       "WarehouseBatchDetailDto": {
         "type": "object",
         "properties": {
@@ -7157,7 +7969,7 @@
           },
           "balance": {
             "type": "integer",
-            "description": "Recorded holdings minus deliveries awaiting handover reconciliation."
+            "description": "Recorded holdings minus deliveries without an order-specific handover."
           },
           "pendingOrders": {
             "type": "array",

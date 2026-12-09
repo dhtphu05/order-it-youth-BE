@@ -125,6 +125,21 @@ function deliveryHistoryScope({ actorId, teamId }: DeliveryHistoryScope) {
   } satisfies Prisma.warehouse_batch_ordersWhereInput;
 }
 
+function unbatchedHistoryScope({ actorId, teamId }: DeliveryHistoryScope): Prisma.ordersWhereInput {
+  const activeMember = { user_id: actorId, user: { role: user_role.STAFF } };
+  return {
+    team_id: teamId,
+    team: {
+      is_active: true,
+      members: { some: { ...activeMember, role: { in: receiverRoles } } },
+    },
+    AND: [{ OR: [
+      { shipment: { assigned_user_id: actorId } },
+      { team: { members: { some: { ...activeMember, role: managerRole } } } },
+    ] }],
+  };
+}
+
 function pageOf({ page, limit }: { page: number; limit: number }) {
   return { skip: (page - 1) * limit, take: limit };
 }
@@ -412,7 +427,17 @@ export class TeamWarehouseReadService {
         },
         select: { id: true },
       });
-      if (!row) throw new NotFoundException('Không tìm thấy lịch sử giao hàng.');
+      if (!row) {
+        const unbatched = await tx.orders.findFirst({
+          where: {
+            id: orderId, deleted_at: null, warehouse_batch_order: null,
+            OR: [{ seller_user_id: { not: null } }, { seller_name_snapshot: { not: null } }],
+            ...(scope && unbatchedHistoryScope(scope)),
+          },
+          select: { id: true },
+        });
+        if (!unbatched) throw new NotFoundException('Không tìm thấy lịch sử giao hàng.');
+      }
 
       const events = await tx.audit_logs.findMany({
         where: { entity: 'ORDER', entity_id: orderId, action: { in: Object.keys(deliveryHistoryKind) } },

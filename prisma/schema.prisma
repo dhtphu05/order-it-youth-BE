@@ -186,6 +186,8 @@ model product_variants {
   stock_movements  stock_movements[]
   warehouse_lines warehouse_order_lines[]
   warehouse_team_stock warehouse_team_stock[]
+  warehouse_supply_lines warehouse_supply_lines[]
+  warehouse_volunteer_pool warehouse_volunteer_pool[]
 
   @@unique([product_id, sku])
   @@index([sku], map: "idx_variant_sku")
@@ -516,6 +518,44 @@ model warehouse_team_stock {
   variant     product_variants @relation(fields: [variant_id], references: [id], onDelete: Restrict)
 
   @@id([team_id, leader_id, variant_id])
+}
+
+model warehouse_supply_plans {
+  id         String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  team_id    String                   @db.Uuid
+  leader_id  String                   @db.Uuid
+  name       String                   @db.VarChar(120)
+  cutoff     DateTime                 @db.Timestamptz
+  snapshot   Json                     @db.JsonB
+  closed     Boolean                  @default(false)
+  created_at DateTime                 @default(now()) @db.Timestamptz
+  lines      warehouse_supply_lines[]
+
+  @@index([team_id, leader_id, created_at], map: "idx_supply_plans_team_leader")
+}
+
+model warehouse_supply_lines {
+  plan_id      String                 @db.Uuid
+  variant_id   String                 @db.Uuid
+  name         String                 @db.Text
+  sku          String                 @db.VarChar(60)
+  ordered_qty  Int
+  received_qty Int                    @default(0)
+  accepted_qty Int                    @default(0)
+  plan         warehouse_supply_plans @relation(fields: [plan_id], references: [id], onDelete: Cascade)
+  variant      product_variants      @relation(fields: [variant_id], references: [id], onDelete: Restrict)
+
+  @@id([plan_id, variant_id])
+}
+
+model warehouse_volunteer_pool {
+  team_id      String           @db.Uuid
+  volunteer_id String           @db.Uuid
+  variant_id   String           @db.Uuid
+  quantity     Int
+  variant      product_variants @relation(fields: [variant_id], references: [id], onDelete: Restrict)
+
+  @@id([team_id, volunteer_id, variant_id])
 }
 
 model stock_movements {

@@ -22,6 +22,10 @@ type ShipmentOrder = OpenOrder & {
 };
 
 type OrderTeam = { team_id: string | null };
+type VolunteerShipmentOrder = ShipmentOrder & OrderTeam & {
+  seller_user_id: string | null;
+  seller_name_snapshot: string | null;
+};
 
 type OrderRow = {
   bombed_at: Date | null;
@@ -84,24 +88,19 @@ function awaitsVolunteerHandover(
 }
 
 export function canRecordDeliveryBeforeHandover(
-  order:
-    | (ShipmentOrder &
-        OrderTeam & {
-          seller_user_id: string | null;
-          seller_name_snapshot: string | null;
-        })
-    | null,
+  order: VolunteerShipmentOrder | null,
   actorId: string | null,
   row?: UnconfirmedHandover | null,
 ): boolean {
+  if (!row) return unbatchedDeliveryAction(order, actorId) === 'READY';
   if (
     !actorId ||
     !order?.team_id ||
     order.shipment?.assigned_user_id !== actorId ||
     !isWarehouseDeliveryOpen({
       order,
-      bombed_at: row?.bombed_at ?? null,
-      customer_handed_over_at: row?.customer_handed_over_at ?? null,
+      bombed_at: row.bombed_at,
+      customer_handed_over_at: row.customer_handed_over_at,
     }) ||
     order.order_status === 'DELIVERY_FAILED' ||
     (order.shipment.status !== 'ASSIGNED' &&
@@ -109,9 +108,30 @@ export function canRecordDeliveryBeforeHandover(
   )
     return false;
 
-  return row
-    ? awaitsVolunteerHandover(row, order.team_id)
-    : Boolean(order.seller_user_id || order.seller_name_snapshot);
+  return awaitsVolunteerHandover(row, order.team_id);
+}
+
+export function unbatchedDeliveryAction(
+  order: VolunteerShipmentOrder | null,
+  actorId: string | null,
+): 'READY' | 'FAILED' | null {
+  if (
+    !actorId ||
+    !order?.team_id ||
+    !(order.seller_user_id || order.seller_name_snapshot) ||
+    order.shipment?.assigned_user_id !== actorId ||
+    !isWarehouseDeliveryOpen({
+      order,
+      bombed_at: null,
+      customer_handed_over_at: null,
+    })
+  )
+    return null;
+
+  const status = order.shipment.status;
+  if (status === 'FAILED') return 'FAILED';
+  if (status !== 'ASSIGNED' && status !== 'IN_TRANSIT') return null;
+  return order.order_status === 'DELIVERY_FAILED' ? 'FAILED' : 'READY';
 }
 
 export function warehouseHandoverReconciliationVolunteer(

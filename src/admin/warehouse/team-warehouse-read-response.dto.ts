@@ -199,7 +199,7 @@ class VolunteerHoldingsItemDto {
 
   @ApiProperty({
     type: 'integer',
-    description: 'Recorded holdings minus deliveries awaiting handover reconciliation.',
+    description: 'Recorded holdings minus deliveries without an order-specific handover.',
   })
   balance!: number;
 

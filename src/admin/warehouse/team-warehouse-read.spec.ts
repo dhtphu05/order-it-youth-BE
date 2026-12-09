@@ -225,13 +225,54 @@ describe('team warehouse read model', () => {
       status: Status.HANDED_OVER,
       handed_over_at: handedOverAt,
       recipient_id: 'other',
-      batch: { workflow_version: 1 },
+      batch: { workflow_version: 1, team_id: 'team' },
     };
 
     expect(readUnbatchedOrder(order, null, [], 'tnv', receipt))
       .toMatchObject({ deliveryHandoverPending: true });
     expect(readUnbatchedOrder(order, null, [], 'tnv', { ...receipt, recipient_id: 'tnv' }))
       .toMatchObject({ deliveryHandoverPending: false });
+  });
+
+  it('advertises unbatched failure and retry only for the assigned volunteer', () => {
+    const order = {
+      id: 'order',
+      code: 'ABC234',
+      team_id: 'team',
+      seller_user_id: 'seller',
+      order_status: 'CREATED',
+      shipment: { assigned_user_id: 'tnv', status: 'ASSIGNED' },
+      deleted_at: null,
+      stock_restored_at: null,
+      updated_at: handedOverAt,
+      payments: [],
+    } as any;
+    expect(readUnbatchedOrder(order, null, [], 'tnv')).toMatchObject({
+      canReportDeliveryFailure: true,
+      canRetryDelivery: false,
+      canRecordDeliveryBeforeHandover: true,
+    });
+    order.order_status = 'DELIVERY_FAILED';
+    order.shipment.status = 'FAILED';
+    expect(readUnbatchedOrder(order, null, [], 'tnv')).toMatchObject({
+      deliveryStatus: 'FAILED',
+      canReportDeliveryFailure: false,
+      canRetryDelivery: true,
+      canRecordDeliveryBeforeHandover: false,
+    });
+    expect(readUnbatchedOrder(order, null, [], 'seller')).toMatchObject({
+      canReportDeliveryFailure: false,
+      canRetryDelivery: false,
+    });
+    expect(readUnbatchedOrder(order, null, [], 'tnv', {
+      status: Status.HANDED_OVER,
+      handed_over_at: handedOverAt,
+      recipient_id: 'tnv',
+      batch: { workflow_version: 1, team_id: 'team' },
+    })).toMatchObject({
+      canReportDeliveryFailure: false,
+      canRetryDelivery: false,
+    });
   });
 
   it('classifies handover phases separately from payment', () => {
@@ -342,6 +383,7 @@ describe('team warehouse delivery query and history', () => {
       orders: {
         aggregate: jest.fn().mockResolvedValue({ _count: 0, _sum: { grand_total_vnd: null } }),
         findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn().mockResolvedValue(null),
       },
       warehouse_batch_orders: { findFirst: jest.fn().mockResolvedValue({ id: 'row' }) },
       warehouse_order_lines: { fields: { quantity: Symbol('line quantity') } },
@@ -477,6 +519,24 @@ describe('team warehouse delivery query and history', () => {
       { id: 'log-2', kind: 'ESCALATED', reason: 'Khách từ chối', createdAt: '2026-11-15T05:30:00.000Z', actorName: 'Hoàng An' },
       { id: 'log-3', kind: 'RETRY', reason: null, createdAt: '2026-11-15T06:30:00.000Z', actorName: null },
     ]);
+  });
+
+  it('exposes unbatched delivery events only to the assigned member or active team manager', async () => {
+    const { db, service } = fixture();
+    db.warehouse_batch_orders.findFirst.mockResolvedValueOnce(null);
+    db.orders.findFirst.mockResolvedValueOnce({ id: 'order' });
+    const history = await service.deliveryHistory('order', { teamId, actorId: 'tnv' });
+    expect(history.data).toHaveLength(3);
+    expect(db.orders.findFirst.mock.calls[0][0].where).toMatchObject({
+      id: 'order', team_id: teamId, warehouse_batch_order: null, deleted_at: null,
+      team: { is_active: true, members: { some: { user_id: 'tnv', user: { role: 'STAFF' } } } },
+      AND: expect.arrayContaining([{
+        OR: expect.arrayContaining([
+          { shipment: { assigned_user_id: 'tnv' } },
+          { team: { members: { some: { user_id: 'tnv', role: 'MANAGER', user: { role: 'STAFF' } } } } },
+        ]),
+      }]),
+    });
   });
 
   it('never accesses audit rows for an order outside the authenticated scope', async () => {

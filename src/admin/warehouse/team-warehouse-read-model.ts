@@ -7,6 +7,7 @@ import {
 } from '@prisma/client';
 import {
   canRecordDeliveryBeforeHandover,
+  unbatchedDeliveryAction,
   warehouseDeliveryAction,
   warehouseHandoverReconciliationVolunteer,
 } from './team-warehouse-delivery-state';
@@ -382,6 +383,9 @@ export function readUnbatchedOrder(
   warehouseRow?: Parameters<typeof describeOrderDelivery>[1],
 ) {
   const progress = describeOrderDelivery(order, warehouseRow);
+  const attemptAction = warehouseRow
+    ? null
+    : unbatchedDeliveryAction(order, actorId);
   const phase =
     order.order_status === OrderStatus.CANCELLED
       ? 'CANCELLED'
@@ -395,7 +399,7 @@ export function readUnbatchedOrder(
     hasLegacyHandover(warehouseRow);
   return {
     ...commonOrderView(order, phase),
-    deliveryStatus: progress.delivery_status,
+    deliveryStatus: attemptAction === 'FAILED' ? 'FAILED' : progress.delivery_status,
     id: order.id,
     batchId: null,
     code: order.code,
@@ -415,15 +419,15 @@ export function readUnbatchedOrder(
       legacyRecipient?.id ?? null,
     ),
     canDeliver: false,
-    canRecordDeliveryBeforeHandover: !warehouseRow && canRecordDeliveryBeforeHandover(order, actorId),
+    canRecordDeliveryBeforeHandover: attemptAction === 'READY',
     deliveryHandoverPending:
       phase === 'DELIVERED' &&
       Boolean(deliveredVolunteerId) &&
       order.shipment?.status === shipment_status.DELIVERED &&
       isVolunteerSale(order) &&
       !hasMatchingLegacyHandover,
-    canReportDeliveryFailure: false,
-    canRetryDelivery: false,
+    canReportDeliveryFailure: attemptAction === 'READY',
+    canRetryDelivery: attemptAction === 'FAILED',
     canReportPaidRefusal: false,
     canCancelBomb: false,
     canRecover: false,

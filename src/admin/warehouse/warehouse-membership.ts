@@ -1,9 +1,43 @@
 import { ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { readVolunteerHoldings } from './team-warehouse-volunteer-holdings';
+
+type OwnerScope = { teamId?: string; userId?: string; leaderOnly?: boolean };
+
+function findOpenSupplyLine(tx: Prisma.TransactionClient, scope: OwnerScope) {
+  const { received_qty, accepted_qty } = tx.warehouse_supply_lines.fields;
+  return tx.warehouse_supply_lines.findFirst({
+    where: {
+      plan: { team_id: scope.teamId, leader_id: scope.userId },
+      OR: [
+        { plan: { closed: false }, ordered_qty: { gt: received_qty } },
+        { received_qty: { gt: accepted_qty } },
+      ],
+    },
+    select: { plan_id: true },
+  });
+}
+
+async function hasPooledStock(tx: Prisma.TransactionClient, scope: OwnerScope) {
+  const owners = await tx.warehouse_volunteer_pool.findMany({
+    where: {
+      team_id: scope.teamId,
+      volunteer_id: scope.userId,
+      quantity: { gt: 0 },
+    },
+    distinct: ['team_id', 'volunteer_id'],
+    select: { team_id: true, volunteer_id: true },
+  });
+  for (const owner of owners) {
+    const stock = await readVolunteerHoldings(tx, owner.team_id, owner.volunteer_id);
+    if (stock.heldQuantity > 0) return true;
+  }
+  return false;
+}
 
 export async function assertNoWarehouseHoldings(
   tx: Prisma.TransactionClient,
-  scope: { teamId?: string; userId?: string; leaderOnly?: boolean },
+  scope: OwnerScope,
 ) {
   const atLeader = {
     OR: [
@@ -39,7 +73,12 @@ export async function assertNoWarehouseHoldings(
         },
         select: { variant_id: true },
       });
-  if (work || stock) {
+  if (
+    work ||
+    stock ||
+    (await findOpenSupplyLine(tx, scope)) ||
+    (!scope.leaderOnly && (await hasPooledStock(tx, scope)))
+  ) {
     throw new ConflictException({
       error_code: 'WAREHOUSE_HOLDINGS_OPEN',
       message:

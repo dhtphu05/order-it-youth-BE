@@ -66,8 +66,13 @@ export async function lockWarehouseOrders(tx: Transaction, ids: string[]) {
 // Stock may be absent prior to the first recovery, so locking only an existing
 // stock row cannot serialize the first receipt with a competing allocation.
 export async function lockTeamStock(tx: Transaction, owner: WarehouseOwner) {
-  const lockKey = `warehouse:${owner.team_id}:${owner.leader_id}`;
+  const lockKey = `warehouse:${owner.team_id.toLowerCase()}:${owner.leader_id.toLowerCase()}`;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+}
+
+export function lockSupplyTeam(tx: Transaction, teamId: string) {
+  const key = `warehouse-supply:${teamId.toLowerCase()}`;
+  return tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
 }
 
 export async function lockMember(

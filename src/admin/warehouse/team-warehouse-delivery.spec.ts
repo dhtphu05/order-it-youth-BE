@@ -49,6 +49,7 @@ function fixture() {
   };
   const createAudit = jest.fn();
   const tx = {
+    $executeRaw: jest.fn(),
     $queryRaw: jest
       .fn()
       .mockResolvedValue([{ role: 'MANAGER', full_name: 'TNV', phone: null }]),
@@ -58,6 +59,7 @@ function fixture() {
       update: jest.fn(({ data }: { data: object }) => Object.assign(row, data)),
     },
     orders: {
+      findMany: jest.fn(),
       findUnique: jest.fn(async () => order),
       update: jest.fn(({ data }) => {
         const attempts = data.delivery_attempts?.increment ?? 0;
@@ -77,7 +79,14 @@ function fixture() {
         Object.assign(order.shipment, update),
       ),
     },
-    warehouse_order_lines: { update: jest.fn() },
+    warehouse_order_lines: { findMany: jest.fn(), update: jest.fn() },
+    warehouse_volunteer_pool: { findMany: jest.fn().mockResolvedValue([]) },
+    warehouse_team_stock: { upsert: jest.fn() },
+    product_variants: { findMany: jest.fn().mockResolvedValue([]) },
+    idempotency_keys: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      create: jest.fn(),
+    },
     audit_logs: {
       create: createAudit,
       findFirst: jest.fn(({ where }) =>
@@ -164,6 +173,103 @@ describe('team warehouse delivery outcomes', () => {
     await report(1);
     await expect(retry()).rejects.toBeInstanceOf(ConflictException);
     expect(order.delivery_attempts).toBe(2);
+  });
+
+  it('reports and retries an assigned unbatched sale without moving goods or changing payment', async () => {
+    const { commands, tx, order, report, retry } = fixture();
+    tx.warehouse_batch_orders.findUnique.mockResolvedValue(null);
+    order.order_status = 'PAID';
+    order.payment_status = 'SUCCESS';
+
+    await expect(report()).resolves.toEqual({ ok: true });
+    await expect(report()).resolves.toEqual({ ok: true });
+    await expect(report(0, 'Khách từ chối')).rejects.toBeInstanceOf(ConflictException);
+    await expect(retry(0)).rejects.toBeInstanceOf(ConflictException);
+    expect(order).toMatchObject({
+      order_status: 'DELIVERY_FAILED',
+      delivery_attempts: 1,
+      delivery_failed_reason: reason,
+      payment_status: 'SUCCESS',
+      shipment: { status: 'FAILED', assigned_user_id: volunteerId },
+    });
+
+    await expect(retry()).resolves.toEqual({ ok: true });
+    await expect(retry()).resolves.toEqual({ ok: true });
+    await expect(report()).rejects.toBeInstanceOf(ConflictException);
+    expect(order).toMatchObject({
+      order_status: 'PAID',
+      payment_status: 'SUCCESS',
+      shipment: { status: 'ASSIGNED', assigned_user_id: volunteerId },
+    });
+    expect(tx.audit_logs.create.mock.calls.map(([{ data }]) => ({
+      action: data.action, details: data.details,
+    }))).toEqual([
+      {
+        action: 'TEAM_WAREHOUSE_DELIVERY_FAILED',
+        details: { batch_id: null, team_id: teamId, volunteer_id: volunteerId, deliveryAttempts: 1, reason },
+      },
+      {
+        action: 'TEAM_WAREHOUSE_DELIVERY_RETRY',
+        details: { batch_id: null, team_id: teamId, volunteer_id: volunteerId, deliveryAttempts: 1 },
+      },
+    ]);
+    expect(tx.warehouse_order_lines.update).not.toHaveBeenCalled();
+    expect(tx.warehouse_batch_orders.update).not.toHaveBeenCalled();
+
+    await expect(commands.delivered(volunteerId, teamId, orderId, 1, true))
+      .resolves.toEqual({ ok: true });
+  });
+
+  it('blocks unauthorized or ended unbatched attempts without changing any state', async () => {
+    const { commands, tx, order, report, retry } = fixture();
+    tx.warehouse_batch_orders.findUnique.mockResolvedValue(null);
+    const input = { reason, expectedDeliveryAttempts: 0 };
+    await expect(commands.reportDeliveryFailure(leaderId, teamId, orderId, input))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    await expect(commands.retryDelivery(volunteerId, leaderId, orderId, 0))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    tx.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await expect(report()).rejects.toBeInstanceOf(ForbiddenException);
+
+    order.shipment.status = 'DELIVERED';
+    await expect(report()).rejects.toBeInstanceOf(ConflictException);
+    await expect(retry(0)).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.orders.update).not.toHaveBeenCalled();
+    expect(tx.audit_logs.create).not.toHaveBeenCalled();
+  });
+
+  it('caps legacy recovery after some of its stock went to an unbatched delivery', async () => {
+    const { commands, tx, row, order } = fixture();
+    Object.assign(row, { bombed_at: new Date() });
+    order.order_status = 'CANCELLED';
+    tx.warehouse_order_lines.findMany.mockResolvedValue([
+      { ...row.lines[0], name: 'Bánh mì' },
+    ]);
+    tx.orders.findMany.mockResolvedValue([{
+      code: 'OUTSIDE',
+      warehouse_batch_order: null,
+      items: [{
+        variant_id: row.lines[0].variant_id,
+        title_snapshot: 'Bánh mì',
+        quantity: 1,
+        combo_id: null,
+        component_snapshot: null,
+      }],
+    }]);
+    const recover = (good: number) => commands.recover(leaderId, teamId, orderId, {
+      items: [{ variantId: row.lines[0].variant_id, good, damaged: 0 }],
+      requestId: 'recover-item',
+    });
+
+    await expect(recover(2)).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.warehouse_order_lines.update).not.toHaveBeenCalled();
+    expect(tx.warehouse_team_stock.upsert).not.toHaveBeenCalled();
+
+    await expect(recover(1)).resolves.toEqual({ ok: true });
+    expect(tx.warehouse_team_stock.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.warehouse_order_lines.findMany.mock.invocationCallOrder[0],
+    );
   });
 
   it('escalates a paid failure to admin without counting it again and permits self-retry', async () => {

@@ -12,9 +12,11 @@ import {
   type CreateTeamWarehouseBatch,
 } from './team-warehouse-command-create';
 import { confirmWarehouseDelivery } from './team-warehouse-command-deliver';
+import { readVolunteerHoldings } from './team-warehouse-volunteer-holdings';
 import {
   deliveryStateChanged,
   isWarehouseDeliveryOpen,
+  unbatchedDeliveryAction,
   warehouseDeliveryAction,
   warehouseHandoverReconciliationVolunteer,
 } from './team-warehouse-delivery-state';
@@ -24,6 +26,7 @@ import {
   auditWarehouse,
   cancelLine,
   lockMember,
+  lockSupplyTeam,
   lockTeamStock,
   lockWarehouseOrders,
   paidRefusalAudit,
@@ -172,6 +175,7 @@ export class TeamWarehouseCommands {
     return this.prisma.$transaction(
       async (tx) => {
         await lockWarehouseOrders(tx, orderIds);
+        await lockSupplyTeam(tx, teamId);
         const rows = await this.rows(tx, batchId, orderIds);
         await this.assertLeader(tx, rows[0], teamId, actorId);
         const volunteer = await lockMember(tx, teamId, volunteerId);
@@ -300,6 +304,7 @@ export class TeamWarehouseCommands {
     return this.prisma.$transaction(async (tx) => {
       const row = await this.orderRow(tx, orderId);
       const owner = this.owner(row);
+      await lockSupplyTeam(tx, owner.team_id);
       if (teamId) await this.assertLeader(tx, row, teamId, actorId);
       await lockTeamStock(tx, owner);
       if (row.bombed_at) return done;
@@ -435,6 +440,7 @@ export class TeamWarehouseCommands {
   ) {
     return this.prisma.$transaction(async (tx) => {
       const row = await this.orderRow(tx, orderId);
+      await lockSupplyTeam(tx, teamId);
       const owner = await this.assertLeader(tx, row, teamId, actorId);
       if (!row.bombed_at)
         throw new ConflictException('Chỉ thu hồi từ đơn đã hủy do khách bom.');
@@ -460,6 +466,13 @@ export class TeamWarehouseCommands {
       ) {
         throw new ConflictException('Danh sách món thu hồi trống hoặc bị lặp.');
       }
+      // Goods assigned to this order can already have fulfilled an unbatched delivery.
+      const holdings = row.volunteer_id
+        ? (await readVolunteerHoldings(tx, teamId, row.volunteer_id)).items
+        : [];
+      const remaining = new Map(
+        holdings.map(({ variantId, balance }) => [variantId, balance]),
+      );
       for (const item of sorted) {
         const line = byVariant.get(item.variantId);
         if (
@@ -477,7 +490,10 @@ export class TeamWarehouseCommands {
           where: {
             row_id_variant_id: { row_id: row.id, variant_id: line.variant_id },
           },
-          data: applyRecovery(line.volunteer_qty, item),
+          data: applyRecovery(
+            Math.min(line.volunteer_qty, remaining.get(item.variantId) ?? 0),
+            item,
+          ),
         });
         await addTeamStock(tx, owner, item.variantId, item.good, item.damaged);
       }
@@ -506,14 +522,17 @@ export class TeamWarehouseCommands {
       );
     }
     return this.prisma.$transaction(async (tx) => {
-      const row = await this.holderOrder(tx, actorId, teamId, orderId);
-      this.assertOpen(row);
-      const action = warehouseDeliveryAction(row, actorId);
-      const deliveryAttempts = row.order.delivery_attempts;
+      const { order, action, batchId } = await this.deliveryAttemptOrder(
+        tx,
+        actorId,
+        teamId,
+        orderId,
+      );
+      const deliveryAttempts = order.delivery_attempts;
       if (
         action === 'FAILED' &&
         deliveryAttempts === expectedDeliveryAttempts + 1 &&
-        row.order.delivery_failed_reason === reason
+        order.delivery_failed_reason === reason
       ) {
         return done;
       }
@@ -529,7 +548,8 @@ export class TeamWarehouseCommands {
         {
           reason,
           deliveryAttempts: deliveryAttempts + 1,
-          batch_id: row.batch_id,
+          batch_id: batchId,
+          ...(batchId === null && { team_id: teamId }),
           volunteer_id: actorId,
         },
       );
@@ -544,16 +564,19 @@ export class TeamWarehouseCommands {
     expectedDeliveryAttempts: number,
   ) {
     return this.prisma.$transaction(async (tx) => {
-      const row = await this.holderOrder(tx, actorId, teamId, orderId);
-      this.assertOpen(row);
-      const action = warehouseDeliveryAction(row, actorId);
-      const deliveryAttempts = row.order.delivery_attempts;
+      const { order, action, batchId } = await this.deliveryAttemptOrder(
+        tx,
+        actorId,
+        teamId,
+        orderId,
+      );
+      const deliveryAttempts = order.delivery_attempts;
       if (deliveryAttempts !== expectedDeliveryAttempts)
         throw deliveryStateChanged();
       if (
         action === 'READY' &&
         deliveryAttempts > 0 &&
-        row.order.delivery_failed_at
+        order.delivery_failed_at
       )
         return done;
       if (action !== 'FAILED') throw deliveryStateChanged();
@@ -561,7 +584,7 @@ export class TeamWarehouseCommands {
         where: { id: orderId },
         data: {
           order_status:
-            row.order.payment_status === 'SUCCESS' ? 'PAID' : 'CREATED',
+            order.payment_status === 'SUCCESS' ? 'PAID' : 'CREATED',
         },
       });
       await tx.shipments.update({
@@ -575,7 +598,8 @@ export class TeamWarehouseCommands {
         orderId,
         {
           deliveryAttempts,
-          batch_id: row.batch_id,
+          batch_id: batchId,
+          ...(batchId === null && { team_id: teamId }),
           volunteer_id: actorId,
         },
       );
@@ -631,6 +655,7 @@ export class TeamWarehouseCommands {
   ) {
     const owner = { team_id: teamId, leader_id: leaderId };
     return this.prisma.$transaction(async (tx) => {
+      await lockSupplyTeam(tx, teamId);
       await lockTeamStock(tx, owner);
       const items = [...input.items].sort((a, b) =>
         a.variantId.localeCompare(b.variantId),
@@ -713,25 +738,55 @@ export class TeamWarehouseCommands {
     return rows;
   }
 
-  private async orderRow(tx: Transaction, orderId: string) {
+  private async lockedWarehouseOrder(tx: Transaction, orderId: string) {
     await lockWarehouseOrders(tx, [orderId]);
-    const row = await tx.warehouse_batch_orders.findUnique({
+    return tx.warehouse_batch_orders.findUnique({
       where: { order_id: orderId },
       include: snapshot,
     });
+  }
+
+  private async orderRow(tx: Transaction, orderId: string) {
+    const row = await this.lockedWarehouseOrder(tx, orderId);
     if (!row || row.batch.workflow_version !== 2) {
       throw new NotFoundException('Đơn chưa thuộc đợt của trưởng nhóm.');
     }
     return row;
   }
 
-  private async holderOrder(
+  private async deliveryAttemptOrder(
     tx: Transaction,
     actorId: string,
     teamId: string,
     orderId: string,
   ) {
-    const row = await this.orderRow(tx, orderId);
+    const row = await this.lockedWarehouseOrder(tx, orderId);
+    if (!row) {
+      const order = await tx.orders.findUnique({
+        where: { id: orderId },
+        include: { shipment: true },
+      });
+      if (!order || !(order.seller_user_id || order.seller_name_snapshot)) {
+        throw new NotFoundException('Không tìm thấy đơn TNV có thể cập nhật.');
+      }
+      if (
+        order.team_id !== teamId ||
+        order.shipment?.assigned_user_id !== actorId
+      ) {
+        throw new ForbiddenException(
+          'Bạn chỉ cập nhật giao khách cho đơn được giao cho mình.',
+        );
+      }
+      await lockMember(tx, teamId, actorId);
+      return {
+        order,
+        action: unbatchedDeliveryAction(order, actorId),
+        batchId: null,
+      };
+    }
+    if (row.batch.workflow_version !== 2) {
+      throw new NotFoundException('Đơn chưa thuộc đợt của trưởng nhóm.');
+    }
     if (
       this.owner(row).team_id !== teamId ||
       row.order?.team_id !== teamId ||
@@ -742,7 +797,12 @@ export class TeamWarehouseCommands {
       );
     }
     await lockMember(tx, teamId, actorId);
-    return row;
+    this.assertOpen(row);
+    return {
+      order: row.order,
+      action: warehouseDeliveryAction(row, actorId),
+      batchId: row.batch_id,
+    };
   }
 
   private owner(row: Row) {
