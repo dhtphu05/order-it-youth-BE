@@ -516,22 +516,16 @@ export class TeamWarehouseReadService {
     };
     if (query.focus === 'DELIVERY') {
       visibility = {
+        ...assignedVolunteerOrder,
         order_status: { notIn: [...pendingStates, OrderStatus.DELIVERY_FAILED] },
         stock_restored_at: null,
         shipment: { assigned_user_id: userId, status: { in: [shipment_status.ASSIGNED, shipment_status.IN_TRANSIT] } },
-        warehouse_batch_order: {
-          ...warehouseHolder.warehouse_batch_order,
-          batch: { ...v2, team_id: query.teamId },
-          status: Status.HANDED_OVER,
-          volunteer_handed_over_at: { not: null },
-          customer_handed_over_at: null,
-          bombed_at: null,
-          lines: {
-            some: volunteerHolding,
-            every: {
-              quantity: { gt: 0 },
-              volunteer_qty: { equals: this.prisma.warehouse_order_lines.fields.quantity },
-            },
+        NOT: {
+          warehouse_batch_order: {
+            OR: [
+              { bombed_at: { not: null } },
+              { customer_handed_over_at: { not: null } },
+            ],
           },
         },
       };

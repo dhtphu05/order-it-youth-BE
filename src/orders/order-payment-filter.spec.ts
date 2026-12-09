@@ -114,7 +114,7 @@ describe.each(methods)('server-side %s payment preference filter', (paymentMetho
     });
   });
 
-  it.each(['ALL', 'PAYMENT', 'DELIVERY'])('filters my warehouse orders in %s focus without losing seller or holder visibility', async (focus) => {
+  it.each(['ALL', 'PAYMENT', 'DELIVERY'])('filters my warehouse orders in %s focus within the order scope', async (focus) => {
     const { prisma, warehouse } = setup();
     await warehouse.mine(Object.assign(new TeamWarehouseMineQueryDto(), page, { teamId, focus }), actorId);
     const where = sameWhere(prisma, 'orders');
@@ -122,7 +122,10 @@ describe.each(methods)('server-side %s payment preference filter', (paymentMetho
     expect(where.AND[1]).toMatchObject({ OR: expect.any(Array) });
     if (focus === 'ALL') expect(where.AND[0].OR).toEqual(expect.arrayContaining([{ seller_user_id: actorId }]));
     if (focus === 'PAYMENT') expect(where.AND[0]).toMatchObject({ payment_status: 'PENDING', OR: expect.arrayContaining([{ seller_user_id: actorId }]) });
-    if (focus === 'DELIVERY') expect(where.AND[0].warehouse_batch_order).toMatchObject({ volunteer_id: actorId });
+    if (focus === 'DELIVERY') expect(where.AND[0]).toMatchObject({
+      shipment: { assigned_user_id: actorId },
+      OR: expect.arrayContaining([{ seller_user_id: { not: null } }]),
+    });
   });
 
   it('filters leader warehouse orders through their linked order while keeping leader, volunteer and phase constraints', async () => {

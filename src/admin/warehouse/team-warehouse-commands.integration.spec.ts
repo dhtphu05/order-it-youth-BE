@@ -89,21 +89,24 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
     expect((await holdings()).items).toContainEqual(expect.objectContaining({
       variantId: main.id, pendingOrders: [{ code: historical.code, quantity: 3 }],
     }));
-    await commands.delivered(volunteer.id, team.id, unbatched.id, 0, true);
-    await commands.delivered(volunteer.id, team.id, unbatched.id, 0, true);
-    expect(await balances()).toEqual({ primary: -4, missing: -1, held: 0, deficit: 5 });
-
+    const deliveryQueue = () => reads.mine({ teamId: team.id, focus: 'DELIVERY', page: 1, limit: 10 }, volunteer.id);
+    await expect(deliveryQueue()).resolves.toMatchObject({
+      total: 3,
+      data: expect.arrayContaining([
+        expect.objectContaining({ id: unbatched.id, canRecordDeliveryBeforeHandover: true }),
+      ]),
+    });
     const orderIds = [late.id, received.id];
     const batch = await commands.create(admin.id, {
       teamId: team.id, leaderId: leader.id, name: 'Receipt test', orderIds,
     });
     await commands.adminDispatch(admin.id, batch.id, { action: 'DISPATCH', orderIds });
     await commands.delivered(volunteer.id, team.id, late.id, 0, true);
-    expect(await balances()).toEqual({ primary: -6, missing: -1, held: 0, deficit: 7 });
+    expect(await balances()).toEqual({ primary: -5, missing: -1, held: 0, deficit: 6 });
     await commands.handover(leader.id, team.id, batch.id, {
       orderIds: [late.id], volunteerId: volunteer.id, reconcileDeliveredOrderIds: [late.id],
     });
-    expect(await balances()).toEqual({ primary: -4, missing: -1, held: 0, deficit: 5 });
+    expect(await balances()).toEqual({ primary: -3, missing: -1, held: 0, deficit: 4 });
     await expect(prisma.orders.findUnique({
       where: { id: late.id }, include: { shipment: true, warehouse_batch_order: { include: { lines: true } } },
     })).resolves.toMatchObject({
@@ -116,7 +119,11 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
     const handover = { orderIds: [received.id], volunteerId: volunteer.id };
     await commands.handover(leader.id, team.id, batch.id, handover);
     await commands.handover(leader.id, team.id, batch.id, handover);
+    expect(await balances()).toEqual({ primary: 6, missing: -1, held: 6, deficit: 1 });
+    await commands.delivered(volunteer.id, team.id, unbatched.id, 0, true);
+    await commands.delivered(volunteer.id, team.id, unbatched.id, 0, true);
     expect(await balances()).toEqual({ primary: 5, missing: -1, held: 5, deficit: 1 });
+    await expect(deliveryQueue()).resolves.toMatchObject({ total: 1 });
     await commands.delivered(volunteer.id, team.id, received.id, 0);
     expect(await balances()).toEqual({ primary: -4, missing: -1, held: 0, deficit: 5 });
   }, 20000);

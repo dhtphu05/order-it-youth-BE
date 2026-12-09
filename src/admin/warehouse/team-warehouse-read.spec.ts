@@ -360,19 +360,24 @@ describe('team warehouse delivery query and history', () => {
     return { db, service };
   }
 
-  it('limits the delivery queue and its totals to active, complete volunteer handovers', async () => {
+  it('counts active assigned orders in the delivery queue without requiring a batch', async () => {
     const { db, service } = fixture();
     await service.mine({ teamId, focus: 'DELIVERY', page: 1, limit: 10 }, 'tnv');
     const where = db.orders.findMany.mock.calls[0][0].where;
     expect(db.orders.aggregate).toHaveBeenCalledWith(expect.objectContaining({ where }));
     expect(where.AND[0]).toMatchObject({
-      order_status: { notIn: expect.arrayContaining([OrderStatus.DELIVERY_FAILED]) },
+      order_status: { notIn: ['CANCELLED', 'FULFILLED', 'DELIVERY_FAILED'] },
       stock_restored_at: null,
-      warehouse_batch_order: {
-        volunteer_id: 'tnv',
-        volunteer_handed_over_at: { not: null },
-        lines: { every: { volunteer_qty: { equals: db.warehouse_order_lines.fields.quantity } } },
-      },
+      shipment: { assigned_user_id: 'tnv', status: { in: ['ASSIGNED', 'IN_TRANSIT'] } },
+      OR: expect.arrayContaining([
+        { seller_user_id: { not: null } },
+        { seller_name_snapshot: { not: null } },
+        { warehouse_batch_order: { batch: { workflow_version: 2 } } },
+      ]),
+      NOT: { warehouse_batch_order: { OR: [
+        { bombed_at: { not: null } },
+        { customer_handed_over_at: { not: null } },
+      ] } },
     });
   });
 
