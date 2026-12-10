@@ -546,9 +546,9 @@ export class TeamWarehouseReadService {
     if (query.focus === 'DELIVERY') {
       visibility = {
         ...assignedVolunteerOrder,
-        order_status: { notIn: [...pendingStates, OrderStatus.DELIVERY_FAILED] },
+        order_status: { notIn: pendingStates },
         stock_restored_at: null,
-        shipment: { assigned_user_id: userId, status: { in: [shipment_status.ASSIGNED, shipment_status.IN_TRANSIT] } },
+        shipment: { assigned_user_id: userId, status: { in: [shipment_status.ASSIGNED, shipment_status.IN_TRANSIT, shipment_status.FAILED] } },
         NOT: {
           warehouse_batch_order: {
             OR: [

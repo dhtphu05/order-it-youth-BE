@@ -459,14 +459,13 @@ describe('team warehouse delivery outcomes', () => {
     expect(tx.audit_logs.create).toHaveBeenCalledTimes(1);
   });
 
-  it('does not allow early confirmation for someone else, another team, a central order, or a legacy batch', async () => {
+  it('does not allow early confirmation for someone else, another team, or a legacy batch', async () => {
     const { commands, row, tx } = fixture();
     row.volunteer_id = null;
     row.volunteer_handed_over_at = null;
+    row.status = 'WAITING';
     await expect(commands.delivered(leaderId, teamId, orderId, 0, true)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(commands.delivered(volunteerId, leaderId, orderId, 0, true)).rejects.toBeInstanceOf(ForbiddenException);
-    row.status = 'WAITING';
-    await expect(commands.delivered(volunteerId, teamId, orderId, 0, true)).rejects.toBeInstanceOf(ConflictException);
     row.status = 'HANDED_OVER';
     row.batch.workflow_version = 1;
     await expect(commands.delivered(volunteerId, teamId, orderId, 0, true)).rejects.toBeInstanceOf(ConflictException);

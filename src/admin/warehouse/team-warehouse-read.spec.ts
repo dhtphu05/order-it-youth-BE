@@ -104,13 +104,13 @@ describe('team warehouse read model', () => {
     });
   });
 
-  it('offers only the explicit early delivery action to the assigned TNV while the leader holds the goods', () => {
+  it('offers delivery and failure reporting to the assignee before the recorded handover', () => {
     expect(readDelivery({ awaitingHandover: true })).toMatchObject({
       phase: 'AT_LEADER',
       deliveryStatus: 'WAITING_HANDOVER',
       canDeliver: false,
       canRecordDeliveryBeforeHandover: true,
-      canReportDeliveryFailure: false,
+      canReportDeliveryFailure: true,
     });
     expect(readDelivery({ awaitingHandover: true, actor: 'other' })).toMatchObject({
       canRecordDeliveryBeforeHandover: false,
@@ -409,9 +409,9 @@ describe('team warehouse delivery query and history', () => {
     const where = db.orders.findMany.mock.calls[0][0].where;
     expect(db.orders.aggregate).toHaveBeenCalledWith(expect.objectContaining({ where }));
     expect(where.AND[0]).toMatchObject({
-      order_status: { notIn: ['CANCELLED', 'FULFILLED', 'DELIVERY_FAILED'] },
+      order_status: { notIn: ['CANCELLED', 'FULFILLED'] },
       stock_restored_at: null,
-      shipment: { assigned_user_id: 'tnv', status: { in: ['ASSIGNED', 'IN_TRANSIT'] } },
+      shipment: { assigned_user_id: 'tnv', status: { in: ['ASSIGNED', 'IN_TRANSIT', 'FAILED'] } },
       OR: expect.arrayContaining([
         { seller_user_id: { not: null } },
         { seller_name_snapshot: { not: null } },
