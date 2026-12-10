@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { Prisma, payment_status, user_role } from '@prisma/client';
 import {
+  accountedBatchOrderCodes,
   teamWarehouseCandidate,
   warehouseOrderCreatedAtFilter,
 } from './team-warehouse-command-create';
@@ -139,6 +140,10 @@ export async function readWarehousePreview(
       code: true,
       team_id: true,
       payment_status: true,
+      order_status: true,
+      seller_user_id: true,
+      seller_name_snapshot: true,
+      shipment: { select: { status: true, assigned_user_id: true } },
       items: {
         select: {
           variant_id: true,
@@ -198,6 +203,7 @@ export async function readWarehousePreview(
       row.good_qty,
     ]),
   );
+  const accounted = await accountedBatchOrderCodes(tx, orders);
 
   for (const order of orders) {
     const team = summaries.get(order.team_id ?? '');
@@ -216,6 +222,7 @@ export async function readWarehousePreview(
       summary.invalidOrderCodes.push(order.code);
       continue;
     }
+    const alreadyAccounted = accounted.has(order.code);
     for (const { variant_id, sku, name, quantity } of pieces) {
       addLine(lines, {
         variantId: variant_id,
@@ -223,7 +230,7 @@ export async function readWarehousePreview(
         name,
         quantity,
         teamSupply: 0,
-        centralRequired: quantity,
+        centralRequired: alreadyAccounted ? 0 : quantity,
       });
     }
   }
@@ -236,7 +243,7 @@ export async function readWarehousePreview(
           `${summary.teamId}:${summary.leaderId}:${line.variantId}`,
         ) ?? 0;
       const { team_allocated_qty, central_qty } = allocationForLine(
-        line.quantity,
+        line.centralRequired,
         stock,
       );
       const allocated = {

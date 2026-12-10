@@ -18,6 +18,7 @@ import {
   warehouseCandidateWhere,
 } from './team-warehouse-command-create';
 import type { DeliveryHistoryDto } from './team-warehouse-delivery-history.dto';
+import { isCompletedWarehouseOrder } from './team-warehouse-delivery-state';
 import type {
   AdminWarehouseBatchesQueryDto,
   AdminWarehousePreviewDto,
@@ -302,7 +303,9 @@ export class TeamWarehouseReadService {
           full_name: true,
           payment_status: true,
           payment_method: true,
+          order_status: true,
           ...warehouseVolunteerSelection,
+          shipment: { select: { ...warehouseVolunteerSelection.shipment.select, status: true } },
           warehouse_batch_order: { select: { id: true } },
         },
         orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
@@ -318,6 +321,7 @@ export class TeamWarehouseReadService {
         volunteerName: warehouseVolunteerIdentity(order).name,
         paymentStatus: order.payment_status,
         paymentMethod: order.payment_method,
+        delivered: isCompletedWarehouseOrder(order),
         legacy: order.warehouse_batch_order !== null,
       })),
     };

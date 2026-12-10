@@ -167,11 +167,11 @@ describeWarehouse('bulk warehouse batches on migrated PostgreSQL', () => {
       to: filters.to,
     };
     await expect(read.preview(previewRange)).resolves.toMatchObject({
-      totalOrders: 207,
-      paidOrders: 206,
+      totalOrders: 208,
+      paidOrders: 207,
       pendingOrders: 1,
-      items: [{ variantId: variant.id, quantity: 207, centralRequired: 207 }],
-      teams: [{ teamId: team.id, totalOrders: 207 }],
+      items: [{ variantId: variant.id, quantity: 208, centralRequired: 208 }],
+      teams: [{ teamId: team.id, totalOrders: 208 }],
     });
     const page = await read.candidates({
       teamId: team.id,
@@ -179,7 +179,7 @@ describeWarehouse('bulk warehouse batches on migrated PostgreSQL', () => {
       page: 11,
       limit: 20,
     });
-    expect(page.total).toBe(202);
+    expect(page.total).toBe(203);
     expect(page.data).toContainEqual(
       expect.objectContaining({
         id: fallback.id,
@@ -201,7 +201,7 @@ describeWarehouse('bulk warehouse batches on migrated PostgreSQL', () => {
         mode: 'ALL',
         requestId: randomUUID(),
         filters,
-        expectedCount: 201,
+        expectedCount: 202,
         excludedOrderIds: [excluded.id],
       },
     } as const;
@@ -212,7 +212,7 @@ describeWarehouse('bulk warehouse batches on migrated PostgreSQL', () => {
     await expect(
       commands.create(admin.id, {
         ...input,
-        selection: { ...selection, expectedCount: 202 },
+        selection: { ...selection, expectedCount: 203 },
       }),
     ).rejects.toMatchObject({
       status: 409,
@@ -232,7 +232,7 @@ describeWarehouse('bulk warehouse batches on migrated PostgreSQL', () => {
       }),
     ).rejects.toMatchObject({ status: 409 });
 
-    const orderIds = [...selected, fallback].map(({ id }) => id);
+    const orderIds = [...selected, fallback, shipping].map(({ id }) => id);
     const batchRows = await prisma.warehouse_batch_orders.findMany({
       where: { batch_id: batch.id },
       select: { order_id: true, lines: { select: { central_qty: true } } },
@@ -253,7 +253,7 @@ describeWarehouse('bulk warehouse batches on migrated PostgreSQL', () => {
       prisma.warehouse_batch_orders.count({
         where: { batch_id: batch.id, status: 'HANDED_OVER' },
       }),
-    ).resolves.toBe(201);
+    ).resolves.toBe(202);
     await expect(read.preview(previewRange)).resolves.toMatchObject({
       totalOrders: 6,
       paidOrders: 5,

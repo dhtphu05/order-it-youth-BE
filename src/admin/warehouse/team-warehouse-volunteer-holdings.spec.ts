@@ -98,6 +98,16 @@ describe('readVolunteerHoldings', () => {
               },
             },
           },
+          {
+            warehouse_batch_order: {
+              is: {
+                status: 'HANDED_OVER',
+                handed_over_at: null,
+                batch: { workflow_version: 2, team_id: teamId },
+                lines: { some: { customer_qty: { gt: 0 } } },
+              },
+            },
+          },
         ],
       },
     });

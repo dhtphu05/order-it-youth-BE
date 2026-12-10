@@ -135,6 +135,7 @@ function deliveryStatus(
     const shipment = order.shipment;
     if (!order.team_id || order.team_id !== row.batch.team_id)
       return 'WAITING_HANDOVER';
+    if (shipment?.status === 'IN_TRANSIT') return 'IN_TRANSIT';
     const deliveryAction = warehouseDeliveryAction(
       {
         status: row.status ?? '',
@@ -158,7 +159,7 @@ function deliveryStatus(
       row.volunteer_id ?? null,
     );
     if (deliveryAction !== 'READY') return 'WAITING_HANDOVER';
-    return shipment?.status === 'IN_TRANSIT' ? 'IN_TRANSIT' : 'READY';
+    return 'READY';
   }
   if (hasActiveLegacyAttempt(order)) return 'IN_TRANSIT';
   if (order.shipment?.status === 'FAILED') return 'FAILED';

@@ -126,11 +126,52 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
     await expect(deliveryQueue()).resolves.toMatchObject({ total: 1 });
     await commands.delivered(volunteer.id, team.id, received.id, 0);
     expect(await balances()).toEqual({ primary: -4, missing: -1, held: 0, deficit: 5 });
+
+    const filters = { q: historical.code, from: historical.created_at.toISOString(), to: historical.created_at.toISOString() };
+    await expect(reads.candidates({ ...filters, teamId: team.id, page: 1, limit: 10 })).resolves.toMatchObject({
+      total: 1, data: [{ code: historical.code, delivered: true }],
+    });
+    const lateBatch = await commands.create(admin.id, {
+      teamId: team.id, leaderId: leader.id, name: 'Historical intake',
+      selection: { mode: 'ALL', requestId: randomUUID(), filters, expectedCount: 1, excludedOrderIds: [] },
+    });
+    await expect(reads.batch(lateBatch.id)).resolves.toMatchObject({
+      totalOrders: 1, delivered: 1, atCentral: 1,
+      orders: [{ code: historical.code, deliveryStatus: 'DELIVERED', dispatchStatus: 'WAITING' }],
+      pickList: expect.arrayContaining([
+        expect.objectContaining({ variantId: main.id, quantity: 3, centralRemaining: 3 }),
+        expect.objectContaining({ variantId: missing.id, quantity: 1, centralRemaining: 1 }),
+      ]),
+    });
+    expect(await balances()).toEqual({ primary: -4, missing: -1, held: 0, deficit: 5 });
+    await commands.adminDispatch(admin.id, lateBatch.id, { action: 'DISPATCH', orderIds: [historical.id] });
+    await expect(reads.batch(lateBatch.id)).resolves.toMatchObject({ atCentral: 0, atLeader: 1, delivered: 1 });
+    const reconcile = { orderIds: [historical.id], volunteerId: volunteer.id, reconcileDeliveredOrderIds: [historical.id] };
+    await commands.handover(leader.id, team.id, lateBatch.id, reconcile);
+    await commands.handover(leader.id, team.id, lateBatch.id, reconcile);
+    expect(await balances()).toEqual({ primary: -1, missing: undefined, held: 0, deficit: 1 });
+    await expect(prisma.orders.findUnique({ where: { id: historical.id }, include: { shipment: true } })).resolves.toMatchObject({
+      order_status: 'FULFILLED', fulfilled_at: historical.fulfilled_at,
+      shipment: { status: 'DELIVERED', assigned_user_id: volunteer.id },
+    });
+
+    const completedOutsideVolunteers = await seedOrder('direct', [{ id: main.id, quantity: 2 }], true);
+    await prisma.orders.update({ where: { id: completedOutsideVolunteers.id }, data: {
+      shipment: { update: { assigned_user_id: admin.id } },
+    } });
+    const directBatch = await commands.create(admin.id, {
+      teamId: team.id, leaderId: leader.id, name: 'Direct delivery already recorded', orderIds: [completedOutsideVolunteers.id],
+    });
+    await expect(reads.batch(directBatch.id)).resolves.toMatchObject({
+      delivered: 1, atCentral: 0, atLeader: 0,
+      pickList: [{ variantId: main.id, quantity: 2, centralRequired: 0, centralRemaining: 0 }],
+    });
+    expect(await balances()).toEqual({ primary: -1, missing: undefined, held: 0, deficit: 1 });
   }, 20000);
 
-  it('counts nine shipped items in sales while excluding them from the next warehouse batch', async () => {
+  it('keeps in-transit and delivered orders in the warehouse totals alongside sales', async () => {
     const suffix = randomUUID().slice(0, 8);
-    const [team, volunteer, product] = await Promise.all([
+    const [team, volunteer, product, leader] = await Promise.all([
       prisma.teams.create({
         data: { name: 'Shipping test team', code: `shipping-${suffix}` },
       }),
@@ -143,6 +184,9 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
         },
       }),
       prisma.products.create({ data: { name: 'Shipping test item' } }),
+      prisma.users.create({ data: {
+        full_name: 'Shipping test lead', email: `shipping-leader-${suffix}@example.invalid`, password_hash: 'integration-fixture', role: 'STAFF',
+      } }),
     ]);
     const variant = await prisma.product_variants.create({
       data: {
@@ -152,8 +196,11 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
         price_vnd: 10000,
       },
     });
-    await prisma.team_members.create({
-      data: { team_id: team.id, user_id: volunteer.id, role: 'STAFF' },
+    await prisma.team_members.createMany({
+      data: [
+        { team_id: team.id, user_id: volunteer.id, role: 'STAFF' },
+        { team_id: team.id, user_id: leader.id, role: 'MANAGER' },
+      ],
     });
     const paidOrders = await Promise.all(
       [2, 1, 1, 1, 1, 2, 2, 1].map((quantity, index) =>
@@ -258,29 +305,50 @@ describeWarehouse('team warehouse on migrated PostgreSQL', () => {
       stats.getItemSales({ teamId: team.id }),
     ]);
     expect(candidatePage).toMatchObject({
-      total: 1,
-      data: [{ id: waiting.id, paymentStatus: 'SUCCESS' }],
+      total: 8,
+      data: expect.arrayContaining([
+        expect.objectContaining({ id: waiting.id, paymentStatus: 'SUCCESS', delivered: false }),
+        expect.objectContaining({ id: failed.id, delivered: false }),
+        expect.objectContaining({ id: delivered.id, delivered: true }),
+      ]),
     });
     expect(preview).toMatchObject({
-      totalOrders: 1,
-      paidOrders: 1,
-      items: [{ variantId: variant.id, quantity: 2, centralRequired: 2 }],
+      totalOrders: 8,
+      paidOrders: 8,
+      items: [{ variantId: variant.id, quantity: 11, centralRequired: 11 }],
     });
     expect(sales.items).toMatchObject([
       { id: `variant:${variant.id}`, paidQuantity: 11, totalQuantity: 11 },
     ]);
-    expect(sales.items[0].totalQuantity - preview.items[0].quantity).toBe(9);
+    expect(sales.items[0].totalQuantity).toBe(preview.items[0].quantity);
 
     await deliveries.markFailed(volunteer, teamContext, failed.code, {
       reason: 'Khách hẹn giao lại',
     });
     await expect(reads.preview({ teamId: team.id })).resolves.toMatchObject({
-      totalOrders: 2,
-      items: [{ variantId: variant.id, quantity: 3, centralRequired: 3 }],
+      totalOrders: 8,
+      items: [{ variantId: variant.id, quantity: 11, centralRequired: 11 }],
     });
     await expect(
       deliveries.markDelivered(volunteer, teamContext, failed.code),
     ).rejects.toMatchObject({ status: 409 });
+
+    const commands = new TeamWarehouseCommands(database);
+    const inFlightOrder = shipping[1];
+    const batch = await commands.create(leader.id, {
+      teamId: team.id, leaderId: leader.id, name: 'Intake with delivery in transit', orderIds: [inFlightOrder.id],
+    });
+    await expect(reads.batch(batch.id)).resolves.toMatchObject({
+      orders: [{ deliveryStatus: 'IN_TRANSIT', dispatchStatus: 'WAITING' }],
+    });
+    await commands.reportDeliveryFailure(volunteer.id, team.id, inFlightOrder.id, {
+      reason: 'Khách hẹn giao lại', expectedDeliveryAttempts: 0,
+    });
+    await commands.retryDelivery(volunteer.id, team.id, inFlightOrder.id, 1);
+    await commands.delivered(volunteer.id, team.id, inFlightOrder.id, 1, true);
+    await expect(reads.batch(batch.id)).resolves.toMatchObject({
+      orders: [{ deliveryStatus: 'DELIVERED', dispatchStatus: 'WAITING', deliveryAttempts: 1 }],
+    });
   }, 20000);
 
   it('balances stock through an old batch transfer, handovers, partial recovery, and next batch', async () => {

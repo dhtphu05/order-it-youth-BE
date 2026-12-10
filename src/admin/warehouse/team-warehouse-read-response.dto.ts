@@ -89,6 +89,9 @@ class WarehouseOrderDto {
   @ApiProperty({ enum: deliveryStatuses })
   deliveryStatus!: DeliveryStatus;
 
+  @ApiPropertyOptional({ enum: ['WAITING', 'NEEDS_STOCK'], nullable: true })
+  dispatchStatus?: 'WAITING' | 'NEEDS_STOCK' | null;
+
   @ApiProperty({ type: String, format: 'uuid', nullable: true })
   volunteerId!: string | null;
 

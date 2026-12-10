@@ -9,6 +9,8 @@ import {
   canRecordDeliveryBeforeHandover,
   unbatchedDeliveryAction,
   warehouseDeliveryAction,
+  warehouseDeliveryAttemptBeforeHandover,
+  warehouseDispatchStatus,
   warehouseHandoverReconciliationVolunteer,
 } from './team-warehouse-delivery-state';
 import { paidRefusalPrefix } from './team-warehouse-stock';
@@ -71,6 +73,7 @@ type LinkedOrder = Prisma.ordersGetPayload<{ select: typeof linkedOrder }>;
 
 const phaseState = {
   status: true,
+  handed_over_at: true,
   volunteer_handed_over_at: true,
   customer_handed_over_at: true,
   bombed_at: true,
@@ -92,7 +95,7 @@ type WarehouseBatchScope = Prisma.warehouse_batchesGetPayload<{
 export const warehouseBatchSummarySelection = {
   ...warehouseBatchScope,
   orders: {
-    select: { ...phaseState, order: { select: { order_status: true } } },
+    select: { ...phaseState, order: { select: { order_status: true, shipment: { select: { status: true } } } } },
   },
 } satisfies Prisma.warehouse_batchesSelect;
 
@@ -109,7 +112,6 @@ export const warehouseOrderSelection = {
   volunteer_id: true,
   volunteer_name: true,
   payment_status: true,
-  handed_over_at: true,
   batch: { select: { workflow_version: true, team_id: true } },
   order: { select: linkedOrder },
   lines: { orderBy: [{ name: 'asc' }, { variant_id: 'asc' }] },
@@ -119,7 +121,7 @@ export type SelectedWarehouseOrder = Prisma.warehouse_batch_ordersGetPayload<{
   select: typeof warehouseOrderSelection;
 }>;
 type PhaseState = Pick<SelectedWarehouseOrder, keyof typeof phaseState> & {
-  order: { order_status: OrderStatus } | null;
+  order: { order_status: OrderStatus; shipment?: { status: shipment_status } | null } | null;
 };
 
 export type WarehouseItem = {
@@ -142,7 +144,7 @@ export function warehouseOrderPhase(row: PhaseState): WarehousePhase {
     return 'CANCELLED';
   if (
     row.customer_handed_over_at ||
-    row.order?.order_status === OrderStatus.FULFILLED
+    row.order?.order_status === OrderStatus.FULFILLED || row.order?.shipment?.status === shipment_status.DELIVERED
   )
     return 'DELIVERED';
   if (row.volunteer_handed_over_at) return 'AT_VOLUNTEER';
@@ -166,7 +168,15 @@ export function summarizeWarehouseBatch(
   teamName: string | null,
 ) {
   const counts = { ...emptyCounts };
-  for (const row of batch.orders) counts[warehouseOrderPhase(row)]++;
+  for (const row of batch.orders) {
+    const phase = warehouseOrderPhase(row);
+    counts[phase]++;
+    if (phase === 'DELIVERED' && !row.volunteer_handed_over_at) {
+      if (row.status === Status.WAITING) counts.AT_CENTRAL++;
+      else if (row.status === Status.NEEDS_STOCK) counts.NEEDS_STOCK++;
+      else if (row.handed_over_at) counts.AT_LEADER++;
+    }
+  }
   return {
     id: batch.id,
     name: batch.name,
@@ -271,8 +281,8 @@ function warehouseDeliveryStatus(
   if (phase === 'CANCELLED' || order?.deleted_at) return 'CANCELLED';
   if (phase === 'DELIVERED' || order?.shipment?.status === shipment_status.DELIVERED) return 'DELIVERED';
   if (order?.order_status === OrderStatus.DELIVERY_FAILED || order?.shipment?.status === shipment_status.FAILED) return 'FAILED';
-  if (action !== 'READY') return 'WAITING_HANDOVER';
-  return order?.shipment?.status === shipment_status.IN_TRANSIT ? 'IN_TRANSIT' : 'READY';
+  if (order?.shipment?.status === shipment_status.IN_TRANSIT) return 'IN_TRANSIT';
+  return action === 'READY' ? 'READY' : 'WAITING_HANDOVER';
 }
 
 function mayConfirmPayment(
@@ -298,7 +308,11 @@ export function readWarehouseOrder(
 ) {
   const { order } = row;
   const phase = warehouseOrderPhase(row);
-  const suggested = warehouseVolunteerIdentity(order, row);
+  const shipment = order?.shipment;
+  const suggested = shipment?.status === shipment_status.IN_TRANSIT && shipment.assigned_user_id &&
+    shipment.assigned_user?.role !== 'ADMIN'
+    ? { id: shipment.assigned_user_id, name: shipment.assigned_user?.full_name ?? shipment.assigned_name }
+    : warehouseVolunteerIdentity(order, row);
   const items: WarehouseItem[] = row.lines.map((line) => ({
     variantId: line.variant_id,
     name: line.name,
@@ -320,6 +334,7 @@ export function readWarehouseOrder(
       ? warehouseDeliveryAction(row, row.volunteer_id)
       : null;
   const actorAction = actorId === row.volunteer_id ? holderAction : null;
+  const deliveryAttempt = actorAction ?? warehouseDeliveryAttemptBeforeHandover(row, order, actorId);
   const reconcileHandoverVolunteerId = warehouseHandoverReconciliationVolunteer(row);
   const deliveryStatus = warehouseDeliveryStatus(order, phase, holderAction);
   const refusalReason = deliveryStatus === 'FAILED' && phase === 'AT_VOLUNTEER'
@@ -330,6 +345,7 @@ export function readWarehouseOrder(
   return {
     ...commonOrderView(order, phase),
     deliveryStatus,
+    dispatchStatus: warehouseDispatchStatus(row),
     id: row.order_id ?? row.id,
     batchId: row.batch_id,
     code: row.code,
@@ -351,13 +367,14 @@ export function readWarehouseOrder(
     canRecordDeliveryBeforeHandover: canRecordDeliveryBeforeHandover(order, actorId, row),
     deliveryHandoverPending: phase === 'DELIVERED'
       && order?.shipment?.status === shipment_status.DELIVERED
-      && !row.volunteer_handed_over_at,
+      && !row.volunteer_handed_over_at
+      && items.some(item => item.customerReceived < item.quantity),
     reconcileHandoverVolunteerId,
     reconcileHandoverVolunteerName: reconcileHandoverVolunteerId
       ? order?.shipment?.assigned_user?.full_name ?? order?.shipment?.assigned_name ?? null
       : null,
-    canReportDeliveryFailure: actorAction === 'READY',
-    canRetryDelivery: actorAction === 'FAILED',
+    canReportDeliveryFailure: deliveryAttempt === 'READY',
+    canRetryDelivery: deliveryAttempt === 'FAILED',
     canReportPaidRefusal: resolvedPaymentStatus === payment_status.SUCCESS
       && holderAction !== null
       && refusalReason === null,
@@ -441,7 +458,7 @@ type PickListSource = Pick<
 >;
 
 export function aggregateWarehousePickList(
-  orders: { phase: WarehousePhase; items: PickListSource[] }[],
+  orders: { phase: WarehousePhase; leaderHandedOverAt?: string | null; items: (PickListSource & { customerReceived?: number })[] }[],
 ) {
   const byVariant = new Map<
     string,
@@ -451,6 +468,7 @@ export function aggregateWarehousePickList(
     if (order.phase === 'CANCELLED') continue;
     for (const item of order.items) {
       const current = byVariant.get(item.variantId);
+      const alreadyAccounted = order.leaderHandedOverAt === null ? item.customerReceived ?? 0 : 0;
       byVariant.set(item.variantId, {
         variantId: item.variantId,
         name: item.name,
@@ -458,7 +476,7 @@ export function aggregateWarehousePickList(
         quantity: (current?.quantity ?? 0) + item.quantity,
         teamSupply: (current?.teamSupply ?? 0) + item.teamSupply,
         centralRequired:
-          (current?.centralRequired ?? 0) + item.quantity - item.teamSupply,
+          (current?.centralRequired ?? 0) + item.quantity - item.teamSupply - alreadyAccounted,
         centralRemaining:
           (current?.centralRemaining ?? 0) + item.centralRemaining,
       });

@@ -184,6 +184,7 @@ describe('team warehouse read model', () => {
         id: 'row',
         order_id: order.id,
         batch_id: 'batch',
+        batch: { workflow_version: 2, team_id: teamId },
         code: order.code,
         order,
         lines: [],

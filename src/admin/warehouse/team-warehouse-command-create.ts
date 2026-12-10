@@ -5,6 +5,7 @@ import type {
   WarehouseAllCandidatesDto,
   WarehouseCandidateFiltersDto,
 } from './team-warehouse-dto';
+import { isCompletedWarehouseOrder, isCompletedVolunteerShipment } from './team-warehouse-delivery-state';
 import {
   allocationForLine,
   auditWarehouse,
@@ -32,6 +33,25 @@ export type CreateTeamWarehouseBatch = WarehouseBatchInput & {
   selection?: WarehouseAllCandidatesDto;
 };
 
+type BatchDelivery = Parameters<typeof isCompletedVolunteerShipment>[0] & { code: string; team_id: string | null };
+
+export async function accountedBatchOrderCodes(tx: Prisma.TransactionClient, orders: BatchDelivery[]) {
+  const completed = orders.filter(isCompletedWarehouseOrder);
+  const assignedMembers = new Map(completed.flatMap(order => {
+    const userId = order.shipment?.assigned_user_id;
+    return order.team_id && userId && isCompletedVolunteerShipment(order)
+      ? [[`${order.team_id}:${userId}`, { team_id: order.team_id, user_id: userId }] as const] : [];
+  }));
+  const memberships = assignedMembers.size ? await tx.team_members.findMany({
+    where: { OR: [...assignedMembers.values()], role: { in: ['STAFF', 'MANAGER'] }, user: { role: 'STAFF' } },
+    select: { team_id: true, user_id: true },
+  }) : [];
+  const members = new Set(memberships.map(({ team_id, user_id }) => `${team_id}:${user_id}`));
+  return new Set(completed.filter(order => !isCompletedVolunteerShipment(order) ||
+    !members.has(`${order.team_id}:${order.shipment?.assigned_user_id}`),
+  ).map(order => order.code));
+}
+
 function selectionChanged() {
   return new ConflictException({
     error_code: 'WAREHOUSE_CANDIDATES_CHANGED',
@@ -45,44 +65,17 @@ export function teamWarehouseCandidate(
   return {
     team_id: typeof teamId === 'string' ? teamId : { in: teamId },
     deleted_at: null,
-    order_status: { notIn: ['CANCELLED', 'FULFILLED'] },
+    order_status: { not: 'CANCELLED' },
     stock_restored_at: null,
     payment_status: { in: ['PENDING', 'SUCCESS'] },
-    AND: [
+    OR: [
+      { warehouse_batch_order: null },
       {
-        NOT: {
-          order_status: 'FULFILLING',
-          OR: [
-            { seller_name_snapshot: { not: null } },
-            { seller_user_id: { not: null } },
-          ],
+        warehouse_batch_order: {
+          status: { in: ['WAITING', 'NEEDS_STOCK'] },
+          bombed_at: null,
+          batch: { workflow_version: 1 },
         },
-      },
-      {
-        OR: [
-          { shipment: null },
-          { shipment: { status: { notIn: ['IN_TRANSIT', 'DELIVERED'] } } },
-          {
-            // Older admin failure handling left these shipments in transit.
-            order_status: 'DELIVERY_FAILED',
-            shipment: { status: 'IN_TRANSIT' },
-            OR: [
-              { seller_name_snapshot: { not: null } },
-              { seller_user_id: { not: null } },
-            ],
-          },
-        ],
-      },
-      {
-        OR: [
-          { warehouse_batch_order: null },
-          {
-            warehouse_batch_order: {
-              status: { in: ['WAITING', 'NEEDS_STOCK'] },
-              batch: { workflow_version: 1 },
-            },
-          },
-        ],
       },
     ],
   };
@@ -271,6 +264,7 @@ export async function createTeamWarehouseBatch(
   });
   const available = new Map(stock.map((row) => [row.variant_id, row.good_qty]));
   const allocated = new Map<string, number>();
+  const accounted = await accountedBatchOrderCodes(tx, orders);
   const now = new Date();
   const batch = await tx.warehouse_batches.create({
     data: {
@@ -296,7 +290,11 @@ export async function createTeamWarehouseBatch(
         `Đơn ${order.code} có món chưa xác định được SKU và số lượng.`,
       );
     }
+    const completed = isCompletedWarehouseOrder(order);
+    // A completed order with no eligible TNV to reconcile contributes to totals without reserving more stock.
+    const alreadyAccounted = accounted.has(order.code);
     const lines = pickLines.map((line) => {
+      if (alreadyAccounted) return { ...line, customer_qty: line.quantity, central_qty: 0 };
       const current = available.get(line.variant_id) ?? 0;
       const allocation = allocationForLine(line.quantity, current);
       const used = allocation.team_allocated_qty;
@@ -318,7 +316,9 @@ export async function createTeamWarehouseBatch(
       code: order.code,
       customer_name: order.full_name,
       team_name: leader.team_name,
-      recipient_id: order.seller_user_id ?? order.shipment?.assigned_user_id,
+      recipient_id: order.shipment?.status === 'IN_TRANSIT'
+        ? order.shipment.assigned_user_id
+        : order.seller_user_id ?? order.shipment?.assigned_user_id,
       recipient_name:
         order.seller_name_snapshot || order.shipment?.assigned_name,
       payment_status: order.payment_status,
@@ -328,7 +328,8 @@ export async function createTeamWarehouseBatch(
         : legacy?.status === 'NEEDS_STOCK'
           ? 'NEEDS_STOCK'
           : 'WAITING',
-      handed_over_at: suppliedByTeam ? now : null,
+      handed_over_at: suppliedByTeam && !alreadyAccounted ? now : null,
+      customer_handed_over_at: completed ? order.shipment?.delivered_at ?? order.fulfilled_at : null,
     });
     batchLines.push(...lines.map((line) => ({ ...line, row_id: rowId })));
   }

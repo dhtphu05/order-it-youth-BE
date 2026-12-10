@@ -94,10 +94,10 @@ export async function confirmWarehouseDelivery(
     !order.deleted_at &&
     !order.stock_restored_at &&
     (row?.customer_handed_over_at ||
-      (!row &&
+      (
         order.order_status === 'FULFILLED' &&
         order.shipment?.status === 'DELIVERED' &&
-        (order.seller_user_id || order.seller_name_snapshot)))
+        (row || order.seller_user_id || order.seller_name_snapshot)))
   )
     return done;
 

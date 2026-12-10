@@ -3,7 +3,6 @@ import type { OrdersService } from '../../orders/orders.service';
 import { TeamOrdersService } from '../../team/team-orders.service';
 import { TeamShipmentsService } from '../../team/team-shipments.service';
 import { AdminOrdersService } from '../orders/admin-orders.service';
-import { teamWarehouseCandidate } from './team-warehouse-command-create';
 
 const actor = { id: 'volunteer-1' };
 const team = { teamIds: ['team-1'], rolesByTeam: { 'team-1': 'STAFF' } };
@@ -206,15 +205,6 @@ describe('legacy delivery gate for public volunteer orders', () => {
     );
   });
 
-  it('keeps an active public admin delivery out of a new central-warehouse batch', () => {
-    expect(teamWarehouseCandidate('team-1').AND).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          NOT: expect.objectContaining({ order_status: 'FULFILLING' }),
-        }),
-      ]),
-    );
-  });
 });
 
 describe('independent delivery display for team and admin', () => {

@@ -25,6 +25,7 @@ type OrderTeam = { team_id: string | null };
 type VolunteerShipmentOrder = ShipmentOrder & OrderTeam & {
   seller_user_id: string | null;
   seller_name_snapshot: string | null;
+  delivery_failed_at?: Date | null;
 };
 
 type OrderRow = {
@@ -39,6 +40,42 @@ type UnconfirmedHandover = Omit<Custody, 'lines'> &
   };
 
 type DeliveryRow = Custody & OrderRow & { order: ShipmentOrder | null };
+
+export function isCompletedWarehouseOrder(order: {
+  order_status: OrderStatus;
+  shipment: { status: shipment_status } | null;
+}) {
+  return order.order_status === 'FULFILLED' || order.shipment?.status === 'DELIVERED';
+}
+
+export function isCompletedVolunteerShipment(order: Pick<VolunteerShipmentOrder,
+  'order_status' | 'shipment' | 'seller_user_id' | 'seller_name_snapshot'
+>) {
+  return Boolean(
+    (order.seller_user_id || order.seller_name_snapshot) &&
+    order.order_status === 'FULFILLED' &&
+    order.shipment?.status === 'DELIVERED' &&
+    order.shipment.assigned_user_id,
+  );
+}
+
+export function warehouseDispatchStatus(row: {
+  status: string;
+  order: VolunteerShipmentOrder | null;
+  batch: OrderTeam;
+  lines: { central_qty: number }[];
+} & OrderRow) {
+  const { order } = row;
+  if (
+    !order || order.team_id !== row.batch.team_id ||
+    row.status === 'HANDED_OVER' || !row.lines.some(line => line.central_qty > 0)
+  ) return null;
+  if (
+    !isWarehouseDeliveryOpen(row) &&
+    (!isCompletedVolunteerShipment(order) || row.bombed_at || order.deleted_at || order.stock_restored_at)
+  ) return null;
+  return row.status === 'NEEDS_STOCK' ? 'NEEDS_STOCK' : 'WAITING';
+}
 
 export function deliveryStateChanged() {
   return new ConflictException({
@@ -108,7 +145,25 @@ export function canRecordDeliveryBeforeHandover(
   )
     return false;
 
-  return awaitsVolunteerHandover(row, order.team_id);
+  return awaitsVolunteerHandover(row, order.team_id) ||
+    warehouseDeliveryAttemptBeforeHandover(row, order, actorId) === 'READY';
+}
+
+export function warehouseDeliveryAttemptBeforeHandover(
+  row: UnconfirmedHandover,
+  order: VolunteerShipmentOrder | null,
+  actorId: string | null,
+): 'READY' | 'FAILED' | null {
+  const shipment = order?.shipment;
+  if (
+    !actorId || !order?.team_id || shipment?.assigned_user_id !== actorId ||
+    row.batch.workflow_version !== 2 || row.batch.team_id !== order.team_id ||
+    row.volunteer_id || row.volunteer_handed_over_at ||
+    !isWarehouseDeliveryOpen({ ...row, order })
+  ) return null;
+  if (order.order_status === 'DELIVERY_FAILED' || shipment.status === 'FAILED') return 'FAILED';
+  if (shipment.status === 'IN_TRANSIT' || (shipment.status === 'ASSIGNED' && order.delivery_failed_at)) return 'READY';
+  return null;
 }
 
 export function unbatchedDeliveryAction(
@@ -146,7 +201,6 @@ export function warehouseHandoverReconciliationVolunteer(
     order.shipment?.status !== 'DELIVERED' ||
     order.deleted_at ||
     order.stock_restored_at ||
-    !row.customer_handed_over_at ||
     !awaitsVolunteerHandover(row, order.team_id) ||
     !lines.length ||
     lines.some(

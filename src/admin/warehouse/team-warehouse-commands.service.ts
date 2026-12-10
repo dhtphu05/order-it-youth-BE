@@ -18,6 +18,8 @@ import {
   isWarehouseDeliveryOpen,
   unbatchedDeliveryAction,
   warehouseDeliveryAction,
+  warehouseDeliveryAttemptBeforeHandover,
+  warehouseDispatchStatus,
   warehouseHandoverReconciliationVolunteer,
 } from './team-warehouse-delivery-state';
 import {
@@ -89,7 +91,9 @@ export class TeamWarehouseCommands {
         }[input.action] as 'HANDED_OVER' | 'NEEDS_STOCK' | 'WAITING';
         for (const row of rows) {
           if (row.status === nextStatus) continue;
-          this.assertOpen(row);
+          const orderId = row.order?.id;
+          if (!orderId) throw new ConflictException('Đơn đã kết thúc hoặc đã chuyển đội. Hãy kiểm tra lại.');
+          if (!warehouseDispatchStatus(row)) this.assertOpen(row);
           if (
             row.status === 'HANDED_OVER' ||
             (input.action === 'DISPATCH' && row.status !== 'WAITING')
@@ -130,7 +134,7 @@ export class TeamWarehouseCommands {
             tx,
             actorId,
             `TEAM_WAREHOUSE_${input.action}`,
-            row.order.id,
+            orderId,
             {
               batch_id: batchId,
               leader_id: owner.leader_id,
@@ -266,7 +270,11 @@ export class TeamWarehouseCommands {
     await tx.shipments.upsert({
       where: { order_id: order.id },
       create: { order_id: order.id, ...assignee },
-      update: assignee,
+      update: {
+        ...assignee,
+        status: order.shipment?.status === 'IN_TRANSIT' && order.order_status !== 'DELIVERY_FAILED'
+          ? 'IN_TRANSIT' : 'ASSIGNED',
+      },
     });
     if (order.order_status === 'DELIVERY_FAILED') {
       await tx.orders.update({
@@ -787,10 +795,11 @@ export class TeamWarehouseCommands {
     if (row.batch.workflow_version !== 2) {
       throw new NotFoundException('Đơn chưa thuộc đợt của trưởng nhóm.');
     }
+    const activeAttempt = warehouseDeliveryAttemptBeforeHandover(row, row.order, actorId);
     if (
       this.owner(row).team_id !== teamId ||
       row.order?.team_id !== teamId ||
-      row.volunteer_id !== actorId
+      (row.volunteer_id !== actorId && !activeAttempt)
     ) {
       throw new ForbiddenException(
         'Bạn chỉ cập nhật giao khách cho đơn đã bàn giao cho mình.',
@@ -800,7 +809,7 @@ export class TeamWarehouseCommands {
     this.assertOpen(row);
     return {
       order: row.order,
-      action: warehouseDeliveryAction(row, actorId),
+      action: warehouseDeliveryAction(row, actorId) ?? activeAttempt,
       batchId: row.batch_id,
     };
   }
