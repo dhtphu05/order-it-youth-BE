@@ -219,12 +219,10 @@ export class CampaignDonationsService {
     };
   }
 
-  async searchLedger({
-    search,
-    page = 1,
-    limit = 10,
-  }: CampaignDonationLedgerSearchDto) {
-    const value = search.trim();
+  async searchLedger(query: CampaignDonationLedgerSearchDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 10;
+    const value = query.search.trim();
     const name = value.normalize('NFD').toLowerCase();
     const studentMatch = CAMPAIGN_STUDENT_ID_PATTERN.test(value)
       ? Prisma.sql`OR lower(student_id) = ${value.toLowerCase()}`
