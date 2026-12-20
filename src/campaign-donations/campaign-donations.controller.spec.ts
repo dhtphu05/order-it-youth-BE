@@ -21,7 +21,14 @@ const staffActor = randomUUID();
 const donationId = randomUUID();
 const receipt = { id: donationId, amount: 5_000, status: 'PENDING' };
 const ledgerPage = {
-  data: [{ confirmedDate: '2027-01-02', amount: 5_000 }],
+  data: [
+    {
+      confirmedDate: '2027-01-02',
+      transferDate: '2027-01-01',
+      amount: 5_000,
+      donorDisplayName: '*** Lan',
+    },
+  ],
   meta: { page: 2, limit: 10, total: 11, pages: 2, totalAmount: 55_000 },
 };
 const ledgerSearchPage = {
@@ -29,6 +36,7 @@ const ledgerSearchPage = {
     {
       confirmedAt: '2027-01-02T10:00:00.000Z',
       confirmedDate: '2027-01-02',
+      transferDate: '2027-01-01',
       amount: 5_000,
       donorDisplayName: '*** Lan',
     },
@@ -398,6 +406,33 @@ it('rejects an unknown-only body instead of treating it as a manual confirmation
     .set('Authorization', authorize('ADMIN'))
     .send({ amountVnd: 5000, bankReference: 'SAMPLE' })
     .expect(400);
+  expect(service.confirm).not.toHaveBeenCalled();
+});
+
+it('forwards a date-only confirmation request from an admin', async () => {
+  const input = { transferDate: '2028-02-29' };
+  await http()
+    .post(`${adminPath}/${donationId}/confirm`)
+    .set('Authorization', authorize('ADMIN'))
+    .send(input)
+    .expect(200);
+  expect(service.confirm).toHaveBeenCalledWith(donationId, input, actor);
+});
+
+it('rejects invalid transfer dates and unknown statement fields in a date-only request', async () => {
+  for (const input of [
+    { transferDate: null },
+    { transferDate: '2027-02-29' },
+    { transferDate: '2027-01-01\n' },
+    { transferDate: '2027-01-01T00:00:00Z' },
+    { transferDate: '2027-01-01', bankReference: 'SAMPLE' },
+  ]) {
+    await http()
+      .post(`${adminPath}/${donationId}/confirm`)
+      .set('Authorization', authorize('ADMIN'))
+      .send(input)
+      .expect(400);
+  }
   expect(service.confirm).not.toHaveBeenCalled();
 });
 

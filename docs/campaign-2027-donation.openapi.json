@@ -62,7 +62,7 @@
             }
           }
         },
-        "summary": "List confirmed 2027 donations anonymously",
+        "summary": "List confirmed 2027 donations with masked donor names",
         "tags": [
           "Campaign 2027 – Donations"
         ]
@@ -70,7 +70,7 @@
     },
     "/api/campaigns/2027/donations/ledger/search": {
       "post": {
-        "description": "Matches the complete name or student ID, ignoring case. Returns a masked donor label when available.",
+        "description": "Matches the complete name or student ID, ignoring case. Returns a masked donor label and the recorded transfer date when available.",
         "operationId": "CampaignDonationsController_searchLedger",
         "parameters": [],
         "requestBody": {
@@ -257,7 +257,7 @@
     },
     "/api/admin/campaigns/2027/donations/{id}/confirm": {
       "post": {
-        "description": "Use an empty body for manual confirmation or send all three bank statement fields for an exact match.",
+        "description": "Confirm manually or send the three bank statement fields for an exact match. Optionally record the transfer date on a new or previously confirmed donation.",
         "operationId": "AdminCampaignDonationsController_confirm",
         "parameters": [
           {
@@ -387,11 +387,25 @@
           },
           "amount": {
             "type": "integer"
+          },
+          "transferDate": {
+            "type": "string",
+            "format": "date",
+            "nullable": true,
+            "description": "Recorded bank statement transfer date in Vietnam local time"
+          },
+          "donorDisplayName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Masked donor label when available",
+            "example": "*** Lan"
           }
         },
         "required": [
           "confirmedDate",
-          "amount"
+          "amount",
+          "transferDate",
+          "donorDisplayName"
         ]
       },
       "CampaignDonationLedgerMetaDto": {
@@ -638,6 +652,12 @@
             "format": "date-time",
             "nullable": true
           },
+          "transferDate": {
+            "type": "string",
+            "format": "date",
+            "nullable": true,
+            "description": "Recorded bank statement transfer date in Vietnam local time"
+          },
           "bankTransactionRef": {
             "type": "string",
             "nullable": true
@@ -656,6 +676,7 @@
           "studentEmail",
           "createdAt",
           "confirmedAt",
+          "transferDate",
           "bankTransactionRef"
         ]
       },
@@ -703,6 +724,12 @@
       "ConfirmCampaignDonationDto": {
         "type": "object",
         "properties": {
+          "transferDate": {
+            "type": "string",
+            "format": "date",
+            "description": "Bank statement transfer date in Vietnam local time",
+            "example": "2027-01-17"
+          },
           "amount": {
             "type": "number",
             "minimum": 5000,
@@ -757,23 +784,30 @@
           "amount": {
             "type": "integer"
           },
-          "confirmedAt": {
+          "transferDate": {
             "type": "string",
-            "format": "date-time",
-            "description": "Confirmation time in UTC"
+            "format": "date",
+            "nullable": true,
+            "description": "Recorded bank statement transfer date in Vietnam local time"
           },
           "donorDisplayName": {
             "type": "string",
             "nullable": true,
             "description": "Masked donor label when available",
             "example": "*** Lan"
+          },
+          "confirmedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Confirmation time in UTC"
           }
         },
         "required": [
           "confirmedDate",
           "amount",
-          "confirmedAt",
-          "donorDisplayName"
+          "transferDate",
+          "donorDisplayName",
+          "confirmedAt"
         ]
       },
       "CampaignDonationLedgerSearchResultDto": {

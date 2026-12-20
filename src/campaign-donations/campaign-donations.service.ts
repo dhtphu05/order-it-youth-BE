@@ -47,8 +47,21 @@ const adminSelection = {
   studentEmail: true,
   createdAt: true,
   confirmedAt: true,
+  transferDate: true,
   bankTransactionRef: true,
 } satisfies Prisma.CampaignDonationSelect;
+
+type AdminDonation = Prisma.CampaignDonationGetPayload<{
+  select: typeof adminSelection;
+}>;
+
+const dateOnly = (date: Date | null) =>
+  date?.toISOString().slice(0, 10) ?? null;
+
+const asAdminDonation = ({ transferDate, ...record }: AdminDonation) => ({
+  ...record,
+  transferDate: dateOnly(transferDate),
+});
 
 const statusSelection = {
   transferCode: true,
@@ -198,7 +211,12 @@ export class CampaignDonationsService {
           skip: (page - 1) * limit,
           take: limit,
           orderBy: [{ confirmedAt: 'desc' }, { id: 'desc' }],
-          select: { confirmedAt: true, amount: true },
+          select: {
+            confirmedAt: true,
+            transferDate: true,
+            amount: true,
+            fullName: true,
+          },
         }),
         this.prisma.campaignDonation.aggregate({
           where,
@@ -210,10 +228,12 @@ export class CampaignDonationsService {
     );
     const total = totals._count._all;
     return {
-      data: rows.map(({ confirmedAt, amount }) => ({
-        // Confirmed rows have an associated timestamp. Publish only the local date.
+      data: rows.map(({ confirmedAt, transferDate, amount, fullName }) => ({
+        // The query includes only confirmed rows with a confirmation timestamp.
         confirmedDate: ledgerDate.format(confirmedAt!),
+        transferDate: dateOnly(transferDate),
         amount,
+        donorDisplayName: maskedDonorName(fullName),
       })),
       meta: {
         page,
@@ -246,9 +266,15 @@ export class CampaignDonationsService {
     const [rows, [totals]] = await this.prisma.$transaction(
       [
         this.prisma.$queryRaw<
-          { confirmedAt: Date; amount: number; fullName: string | null }[]
+          {
+            confirmedAt: Date;
+            transferDate: Date | null;
+            amount: number;
+            fullName: string | null;
+          }[]
         >`
-          SELECT confirmed_at AS "confirmedAt", amount, full_name AS "fullName"
+          SELECT confirmed_at AS "confirmedAt", transfer_date AS "transferDate",
+            amount, full_name AS "fullName"
           ${matched}
           ORDER BY confirmed_at DESC, id DESC
           LIMIT ${limit} OFFSET ${(page - 1) * limit}
@@ -262,9 +288,10 @@ export class CampaignDonationsService {
     );
     const total = Number(totals.total);
     return {
-      data: rows.map(({ confirmedAt, amount, fullName }) => ({
+      data: rows.map(({ confirmedAt, transferDate, amount, fullName }) => ({
         confirmedDate: ledgerDate.format(confirmedAt),
         confirmedAt: confirmedAt.toISOString(),
+        transferDate: dateOnly(transferDate),
         amount,
         donorDisplayName: maskedDonorName(fullName),
       })),
@@ -314,7 +341,7 @@ export class CampaignDonationsService {
       this.prisma.campaignDonation.count({ where }),
     ]);
     return {
-      data,
+      data: data.map(asAdminDonation),
       meta: { page, limit, total, pages: Math.ceil(total / limit) },
     };
   }
@@ -325,6 +352,9 @@ export class CampaignDonationsService {
     actor: string | undefined,
   ) {
     const confirmedBy = this.requireActor(actor);
+    const transferDate = input.transferDate
+      ? new Date(`${input.transferDate}T00:00:00.000Z`)
+      : null;
     const bankTransactionRef =
       input.bankTransactionRef?.trim().toUpperCase() ?? null;
 
@@ -350,33 +380,24 @@ export class CampaignDonationsService {
         throw new ConflictException('Mã chuyển khoản hoặc số tiền không khớp.');
       }
     }
-    if (donation.status === 'CONFIRMED') {
-      if (
-        !bankTransactionRef ||
-        donation.bankTransactionRef === bankTransactionRef
-      )
-        return donation;
+    if (
+      donation.status === 'CONFIRMED' &&
+      bankTransactionRef !== null &&
+      donation.bankTransactionRef !== bankTransactionRef
+    ) {
       throw new ConflictException('Khoản ủng hộ này đã được xác nhận.');
     }
 
-    try {
-      await this.prisma.campaignDonation.updateMany({
-        where: { id, status: 'PENDING', deletedAt: null },
-        data: {
-          status: 'CONFIRMED',
-          bankTransactionRef,
-          confirmedBy,
-          confirmedAt: new Date(),
-        },
-      });
-    } catch (error) {
-      if (isDuplicate(error)) {
-        throw new ConflictException('Mã giao dịch ngân hàng đã được sử dụng.');
-      }
-      throw error;
+    let current: AdminDonation | null = donation;
+    if (donation.status === 'PENDING') {
+      await this.confirmPending(
+        id,
+        confirmedBy,
+        bankTransactionRef,
+        transferDate,
+      );
+      current = await getDonation();
     }
-
-    const current = await getDonation();
     if (
       current?.status !== 'CONFIRMED' ||
       (bankTransactionRef !== null &&
@@ -386,7 +407,49 @@ export class CampaignDonationsService {
         'Khoản ủng hộ đã thay đổi. Vui lòng tải lại danh sách.',
       );
     }
-    return current;
+
+    if (transferDate && current.transferDate === null) {
+      // Add a missing date without overwriting another admin's update.
+      await this.prisma.campaignDonation.updateMany({
+        where: { id, status: 'CONFIRMED', deletedAt: null, transferDate: null },
+        data: { transferDate },
+      });
+      current = await getDonation();
+    }
+    if (
+      !current ||
+      (transferDate && dateOnly(current.transferDate) !== input.transferDate)
+    ) {
+      throw new ConflictException(
+        'Ngày chuyển khoản đã thay đổi. Vui lòng tải lại danh sách.',
+      );
+    }
+    return asAdminDonation(current);
+  }
+
+  private async confirmPending(
+    id: string,
+    confirmedBy: string,
+    bankTransactionRef: string | null,
+    transferDate: Date | null,
+  ) {
+    try {
+      await this.prisma.campaignDonation.updateMany({
+        where: { id, status: 'PENDING', deletedAt: null },
+        data: {
+          status: 'CONFIRMED',
+          bankTransactionRef,
+          confirmedBy,
+          confirmedAt: new Date(),
+          transferDate,
+        },
+      });
+    } catch (error) {
+      if (isDuplicate(error)) {
+        throw new ConflictException('Mã giao dịch ngân hàng đã được sử dụng.');
+      }
+      throw error;
+    }
   }
 
   async remove(id: string, actor: string | undefined) {

@@ -1,10 +1,12 @@
 import { Transform, Type } from 'class-transformer';
 import {
+  IsDateString,
   IsEmail,
   IsIn,
   IsInt,
   IsOptional,
   IsString,
+  Length,
   Matches,
   Max,
   MaxLength,
@@ -129,6 +131,19 @@ export const hasBankEvidence = ({
   bankTransactionRef !== undefined;
 
 export class ConfirmCampaignDonationDto {
+  @ApiPropertyOptional({
+    type: String,
+    format: 'date',
+    description: 'Bank statement transfer date in Vietnam local time',
+    example: '2027-01-17',
+  })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsString()
+  @Length(10, 10)
+  @Matches(/^(?!0000)\d{4}-\d{2}-\d{2}$/)
+  @IsDateString({ strict: true })
+  transferDate?: string;
+
   @ApiPropertyOptional({
     minimum: MIN_CAMPAIGN_DONATION,
     maximum: MAX_CAMPAIGN_DONATION,

@@ -11,10 +11,10 @@ Dùng địa chỉ backend của môi trường cần tích hợp. Các ví dụ
 | `GET /api/campaigns/2027/donations/config`              | Công khai                                           | `enabled`, `minAmount` tính theo VND và `studentEmailSupported`                                      |
 | `POST /api/campaigns/2027/donations`                    | Công khai, cần `Idempotency-Key`                    | Biên nhận có QR và mã tra cứu riêng                                         |
 | `GET /api/campaigns/2027/donations/{id}`                | `Authorization: Bearer <statusToken>` của biên nhận | Số tiền, mã ủng hộ và trạng thái                                            |
-| `GET /api/campaigns/2027/donations/ledger`              | Công khai                                           | Sổ khoản đã xác nhận, mỗi dòng chỉ có ngày theo múi giờ Việt Nam và số tiền |
+| `GET /api/campaigns/2027/donations/ledger`              | Công khai                                           | Các khoản đã xác nhận với tên đã che, ngày chuyển, ngày xác nhận và số tiền |
 | `POST /api/campaigns/2027/donations/ledger/search`      | Công khai                                           | Tra cứu khoản đã xác nhận theo đầy đủ MSSV hoặc họ tên                     |
 | `GET /api/admin/campaigns/2027/donations`               | JWT của tài khoản `ADMIN`                           | Danh sách đối soát, hỗ trợ `page`, `limit`, `status` và `search`            |
-| `POST /api/admin/campaigns/2027/donations/{id}/confirm` | JWT của tài khoản `ADMIN`                           | Khoản đã xác nhận cùng thời điểm và mã giao dịch ngân hàng nếu có           |
+| `POST /api/admin/campaigns/2027/donations/{id}/confirm` | JWT của tài khoản `ADMIN`                           | Xác nhận khoản ủng hộ hoặc bổ sung ngày chuyển còn thiếu                    |
 | `DELETE /api/admin/campaigns/2027/donations/{id}`       | JWT của tài khoản `ADMIN`                           | Xóa mềm khoản ủng hộ, trả `204 No Content`                                  |
 
 ## Tạo khoản ủng hộ và hiển thị VietQR
@@ -84,6 +84,8 @@ Ban tổ chức kiểm tra sao kê trước khi xác nhận. Nếu nhiều biên
 
 Để ghi nhận xác nhận thủ công, gửi `POST /api/admin/campaigns/2027/donations/{id}/confirm` với header `Authorization: Bearer <ADMIN_JWT>` và bỏ body hoặc gửi `{}`. Khi xác nhận lần đầu theo cách này, API lưu người và thời điểm xác nhận, còn `bankTransactionRef` là `null`.
 
+Có thể gửi thêm `transferDate` ở dạng `YYYY-MM-DD` với ngày giao dịch thực tế trên sao kê theo múi giờ Việt Nam. Nếu khoản đã xác nhận và còn thiếu ngày chuyển, gửi `{"transferDate":"2027-01-13"}` để bổ sung ngày vào biên nhận cũ. Gửi lại cùng ngày trả `200`. Yêu cầu ghi một ngày khác khi khoản đã có ngày trả `409`.
+
 Để API kiểm tra thông tin sao kê, gửi đủ `amount`, `transferCode` và `bankTransactionRef`. Trường `transferCode` trong body nhận **nội dung thực tế trên sao kê**, phải khớp `transferContent ?? transferCode` của biên nhận. Số tiền phải khớp với khoản đã tạo.
 
 ```http
@@ -95,11 +97,12 @@ Content-Type: application/json
 {
   "amount": 50000,
   "transferCode": "123456789_27T1_NguyenVanAn_UngHoXTN2027",
-  "bankTransactionRef": "FT20270113-0001"
+  "bankTransactionRef": "FT20270113-0001",
+  "transferDate": "2027-01-13"
 }
 ```
 
-Phản hồi `200 OK` trả khoản ủng hộ với `status: "CONFIRMED"`, `confirmedAt` và `bankTransactionRef`. Gửi lại xác nhận thủ công hoặc gửi lại cùng bằng chứng trên cùng biên nhận sẽ trả bản ghi đã xác nhận. Gửi mã giao dịch khác sau khi xác nhận, kể cả khi lần đầu xác nhận thủ công, trả `409`. Mỗi mã giao dịch ngân hàng chỉ xác nhận được một khoản.
+Phản hồi `200 OK` trả khoản ủng hộ với `status: "CONFIRMED"`, `confirmedAt`, `bankTransactionRef` và `transferDate`. Gửi lại xác nhận thủ công hoặc gửi lại cùng bằng chứng trên cùng biên nhận sẽ trả bản ghi đã xác nhận. Gửi mã giao dịch khác sau khi xác nhận, kể cả khi lần đầu xác nhận thủ công, trả `409`. Mỗi mã giao dịch ngân hàng chỉ xác nhận được một khoản.
 
 `studentEmail` xuất hiện trong danh sách và kết quả xác nhận dành cho quản trị viên. API trả `null` cho khách ủng hộ và biên nhận sinh viên chưa có email.
 
@@ -115,7 +118,9 @@ Gửi JSON tới `POST /api/campaigns/2027/donations/ledger/search`. Dùng MSSV 
 }
 ```
 
-API tìm khớp toàn bộ MSSV hoặc họ tên, bỏ khoảng trắng đầu cuối và không phân biệt hoa thường. Nhập họ tên đúng dấu. Kết quả chỉ gồm các khoản đã xác nhận và còn trên sao kê. Mỗi dòng trả số tiền, ngày xác nhận theo giờ Việt Nam, thời điểm xác nhận theo UTC và nhãn tên đã che như `*** Lan` khi có. Tổng số và tổng tiền tính trên các khoản khớp.
+API tìm khớp toàn bộ MSSV hoặc họ tên, bỏ khoảng trắng đầu cuối và không phân biệt hoa thường. Nhập họ tên đúng dấu. Kết quả chỉ gồm các khoản đã xác nhận và còn trên sao kê. Tổng số và tổng tiền tính trên các khoản khớp.
+
+Danh sách mặc định và kết quả tra cứu đều trả `amount`, `confirmedDate`, `transferDate` và `donorDisplayName`. `confirmedDate` là ngày xác nhận theo giờ Việt Nam. `transferDate` là ngày chuyển đã ghi từ sao kê hoặc `null` khi chưa có thông tin. `donorDisplayName` có dạng `*** Lan` hoặc `null` khi thiếu tên phù hợp để che. Kết quả tra cứu trả thêm `confirmedAt` theo UTC.
 
 Phản hồi dùng `Cache-Control: no-store`. Yêu cầu không hợp lệ trả `400`. Khi vượt giới hạn tra cứu, API trả `429` và header `Retry-After`.
 
@@ -144,7 +149,7 @@ Sau khi xóa, khoản ủng hộ được loại khỏi danh sách quản trị,
 
 ## Cấu hình website tích hợp
 
-1. Áp dụng các migration theo thứ tự trước khi chạy API mới, bao gồm lưu nội dung chuyển khoản và bổ sung thao tác quản trị. [Lưu nội dung chuyển khoản](../prisma/migrations/20261207120000_campaign_2027_transfer_content/migration.sql) · [Thao tác quản trị](../prisma/migrations/20261220160000_campaign_2027_admin_actions/migration.sql) · [Email sinh viên](../prisma/migrations/20261222120000_campaign_2027_student_email/migration.sql)
+1. Áp dụng các migration theo thứ tự trước khi chạy API mới. [Lưu nội dung chuyển khoản](../prisma/migrations/20261207120000_campaign_2027_transfer_content/migration.sql) · [Thao tác quản trị](../prisma/migrations/20261220160000_campaign_2027_admin_actions/migration.sql) · [Email sinh viên](../prisma/migrations/20261222120000_campaign_2027_student_email/migration.sql) · [Ngày chuyển khoản](../prisma/migrations/20261223120000_campaign_2027_transfer_date/migration.sql)
 2. Cấu hình các biến `CAMPAIGN_2027_VIETQR_BANK_CODE`, `CAMPAIGN_2027_VIETQR_BANK_NAME`, `CAMPAIGN_2027_VIETQR_ACCOUNT_NO`, `CAMPAIGN_2027_VIETQR_ACCOUNT_NAME` và `CAMPAIGN_2027_STATUS_SECRET` trên backend. Giữ secret tra cứu nhất quán giữa các bản triển khai để biên nhận đã phát hành vẫn tra cứu được.
 3. Nếu trình duyệt gọi API trực tiếp, thêm origin đầy đủ của website vào `CORS_ORIGINS`. Biến này thay danh sách mặc định khi có giá trị, vì vậy đưa cả các origin đang sử dụng vào danh sách, phân cách bằng dấu phẩy. Ví dụ `CORS_ORIGINS=https://ung-ho.example.com,https://admin.example.com`.
 4. Triển khai API và các ứng dụng hiểu `transferContent` cùng định dạng ảnh mới. Kiểm tra tạo biên nhận, QR và đối soát trên môi trường test trước khi mở nhận bằng `CAMPAIGN_2027_DONATIONS_ENABLED=true`.

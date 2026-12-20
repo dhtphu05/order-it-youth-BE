@@ -104,6 +104,14 @@ export class AdminCampaignDonationDto extends OmitType(
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   confirmedAt!: string | null;
 
+  @ApiProperty({
+    type: String,
+    format: 'date',
+    nullable: true,
+    description: 'Recorded bank statement transfer date in Vietnam local time',
+  })
+  transferDate!: string | null;
+
   @ApiProperty({ type: String, nullable: true })
   bankTransactionRef!: string | null;
 }
@@ -139,6 +147,22 @@ class CampaignDonationLedgerRowDto {
 
   @ApiProperty({ type: 'integer' })
   amount!: number;
+
+  @ApiProperty({
+    type: String,
+    format: 'date',
+    nullable: true,
+    description: 'Recorded bank statement transfer date in Vietnam local time',
+  })
+  transferDate!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Masked donor label when available',
+    example: '*** Lan',
+  })
+  donorDisplayName!: string | null;
 }
 
 class CampaignDonationLedgerMetaDto extends CampaignDonationPageMetaDto {
@@ -157,14 +181,6 @@ export class CampaignDonationLedgerDto {
 class CampaignDonationLedgerSearchRowDto extends CampaignDonationLedgerRowDto {
   @ApiProperty({ format: 'date-time', description: 'Confirmation time in UTC' })
   confirmedAt!: string;
-
-  @ApiProperty({
-    type: String,
-    nullable: true,
-    description: 'Masked donor label when available',
-    example: '*** Lan',
-  })
-  donorDisplayName!: string | null;
 }
 
 export class CampaignDonationLedgerSearchResultDto {

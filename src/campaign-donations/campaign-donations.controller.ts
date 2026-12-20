@@ -70,7 +70,7 @@ export class CampaignDonationsController {
   @Header('Cache-Control', 'no-store')
   @ApiOkResponse({ type: CampaignDonationLedgerDto })
   @ApiOperation({
-    summary: 'List confirmed 2027 donations anonymously',
+    summary: 'List confirmed 2027 donations with masked donor names',
     description: 'Defaults to page 1 with 10 donations per page.',
   })
   getLedger(@Query() query: CampaignDonationPaginationDto) {
@@ -86,7 +86,7 @@ export class CampaignDonationsController {
   @ApiOperation({
     summary: 'Search confirmed 2027 donations by full name or student ID',
     description:
-      'Matches the complete name or student ID, ignoring case. Returns a masked donor label when available.',
+      'Matches the complete name or student ID, ignoring case. Returns a masked donor label and the recorded transfer date when available.',
   })
   searchLedger(@Body() body: CampaignDonationLedgerSearchDto) {
     return this.donations.searchLedger(body);
@@ -149,7 +149,7 @@ export class AdminCampaignDonationsController {
   @ApiOperation({
     summary: 'Confirm a transfer verified by a campaign administrator',
     description:
-      'Use an empty body for manual confirmation or send all three bank statement fields for an exact match.',
+      'Confirm manually or send the three bank statement fields for an exact match. Optionally record the transfer date on a new or previously confirmed donation.',
   })
   confirm(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -164,9 +164,11 @@ export class AdminCampaignDonationsController {
       (rawBody === null ||
         typeof rawBody !== 'object' ||
         Array.isArray(rawBody) ||
-        Object.keys(rawBody).length > 0)
+        Object.keys(rawBody).some((key) => key !== 'transferDate'))
     ) {
-      throw new BadRequestException('Xác nhận thủ công cần yêu cầu rỗng.');
+      throw new BadRequestException(
+        'Xác nhận thủ công chỉ nhận thêm ngày chuyển khoản.',
+      );
     }
     return this.donations.confirm(id, evidence, request.user?.id);
   }

@@ -685,6 +685,7 @@ model CampaignDonation {
   bankTransactionRef String?                   @unique @map("bank_transaction_ref") @db.VarChar(120)
   confirmedBy        String?                   @map("confirmed_by") @db.Uuid
   confirmedAt        DateTime?                 @map("confirmed_at") @db.Timestamptz
+  transferDate       DateTime?                 @map("transfer_date") @db.Date
   deletedBy          String?                   @map("deleted_by") @db.Uuid
   deletedAt          DateTime?                 @map("deleted_at") @db.Timestamptz
   createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz
