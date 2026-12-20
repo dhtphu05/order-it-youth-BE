@@ -17,6 +17,7 @@ export const MAX_CAMPAIGN_DONATION = 2_147_483_647;
 export const MAX_CAMPAIGN_TRANSFER_CONTENT_LENGTH = 95;
 const donorTypes = ['student', 'guest'] as const;
 export const CAMPAIGN_DONATION_STATUSES = ['PENDING', 'CONFIRMED'] as const;
+export const CAMPAIGN_STUDENT_ID_PATTERN = /^[A-Za-z0-9._-]{3,20}$/;
 
 export class CreateCampaignDonationDto {
   @ApiProperty({ enum: donorTypes })
@@ -69,6 +70,21 @@ export class CampaignDonationPaginationDto {
   @Min(1)
   @Max(100)
   limit?: number;
+}
+
+export class CampaignDonationLedgerSearchDto extends CampaignDonationPaginationDto {
+  @ApiProperty({
+    description: 'Complete student ID or full name, matched case-insensitively',
+    minLength: 2,
+    maxLength: 120,
+    example: 'Nguyễn Thị Lan',
+  })
+  @IsString()
+  @MaxLength(120)
+  @Matches(/^(?!.*[\p{Cc}\p{Cf}])(?=.*[\p{L}\p{N}])\s*\S.*\S\s*$/su, {
+    message: 'Vui lòng nhập đầy đủ mã số sinh viên hoặc họ và tên hợp lệ.',
+  })
+  search!: string;
 }
 
 export class CampaignDonationsQueryDto extends CampaignDonationPaginationDto {

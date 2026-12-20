@@ -68,6 +68,45 @@
         ]
       }
     },
+    "/api/campaigns/2027/donations/ledger/search": {
+      "post": {
+        "description": "Matches the complete name or student ID, ignoring case. Returns a masked donor label when available.",
+        "operationId": "CampaignDonationsController_searchLedger",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignDonationLedgerSearchDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignDonationLedgerSearchResultDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid search or pagination"
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          }
+        },
+        "summary": "Search confirmed 2027 donations by full name or student ID",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
     "/api/campaigns/2027/donations": {
       "post": {
         "operationId": "CampaignDonationsController_create",
@@ -660,6 +699,80 @@
             "maxLength": 120
           }
         }
+      },
+      "CampaignDonationLedgerSearchDto": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "number",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "limit": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "search": {
+            "type": "string",
+            "description": "Complete student ID or full name, matched case-insensitively",
+            "minLength": 2,
+            "maxLength": 120,
+            "example": "Nguyễn Thị Lan"
+          }
+        },
+        "required": [
+          "search"
+        ]
+      },
+      "CampaignDonationLedgerSearchRowDto": {
+        "type": "object",
+        "properties": {
+          "confirmedDate": {
+            "type": "string",
+            "format": "date",
+            "description": "Vietnam-local confirmation date"
+          },
+          "amount": {
+            "type": "integer"
+          },
+          "confirmedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Confirmation time in UTC"
+          },
+          "donorDisplayName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Masked donor label when available",
+            "example": "*** Lan"
+          }
+        },
+        "required": [
+          "confirmedDate",
+          "amount",
+          "confirmedAt",
+          "donorDisplayName"
+        ]
+      },
+      "CampaignDonationLedgerSearchResultDto": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampaignDonationLedgerSearchRowDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/CampaignDonationLedgerMetaDto"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
       }
     }
   }

@@ -24,6 +24,17 @@ const ledgerPage = {
   data: [{ confirmedDate: '2027-01-02', amount: 5_000 }],
   meta: { page: 2, limit: 10, total: 11, pages: 2, totalAmount: 55_000 },
 };
+const ledgerSearchPage = {
+  data: [
+    {
+      confirmedAt: '2027-01-02T10:00:00.000Z',
+      confirmedDate: '2027-01-02',
+      amount: 5_000,
+      donorDisplayName: '*** Lan',
+    },
+  ],
+  meta: { page: 2, limit: 10, total: 11, pages: 2, totalAmount: 55_000 },
+};
 const service = {
   create: jest.fn(() => receipt),
   getStatus: jest.fn(() => ({
@@ -33,6 +44,7 @@ const service = {
   })),
   list: jest.fn(() => ({ data: [] })),
   getLedger: jest.fn(() => ledgerPage),
+  searchLedger: jest.fn(() => ledgerSearchPage),
   confirm: jest.fn(() => ({ status: 'CONFIRMED' })),
   remove: jest.fn(),
 };
@@ -102,6 +114,7 @@ it('exports typed OpenAPI responses for clients creating and reconciling donatio
   const { paths, components } = SwaggerModule.createDocument(app, config);
   const create = paths[publicPath].post!;
   const status = paths[`${publicPath}/{id}`].get!;
+  const ledgerSearch = paths[`${publicPath}/ledger/search`]?.post;
   const confirm = paths[`${adminPath}/{id}/confirm`].post!;
 
   expect(create.responses['201']).toMatchObject({
@@ -122,6 +135,25 @@ it('exports typed OpenAPI responses for clients creating and reconciling donatio
     content: {
       'application/json': {
         schema: { $ref: '#/components/schemas/AdminCampaignDonationDto' },
+      },
+    },
+  });
+  expect(ledgerSearch?.requestBody).toMatchObject({
+    required: true,
+    content: {
+      'application/json': {
+        schema: {
+          $ref: '#/components/schemas/CampaignDonationLedgerSearchDto',
+        },
+      },
+    },
+  });
+  expect(ledgerSearch?.responses['200']).toMatchObject({
+    content: {
+      'application/json': {
+        schema: {
+          $ref: '#/components/schemas/CampaignDonationLedgerSearchResultDto',
+        },
       },
     },
   });
@@ -182,6 +214,70 @@ it('reads the public 2027 ledger without a receipt token and validates paginatio
     .expect(200, ledgerPage);
   expect(service.getLedger).toHaveBeenCalledWith({ page: 2, limit: 10 });
   expect(service.getStatus).not.toHaveBeenCalled();
+});
+
+it('uses a JSON body to search the public ledger and returns the masked page', async () => {
+  await http()
+    .post(`${publicPath}/ledger/search`)
+    .send({ search: '  Nguyễn Thị Lan  ', page: 2, limit: 10 })
+    .expect('Cache-Control', 'no-store')
+    .expect(200, ledgerSearchPage);
+  expect(service.searchLedger).toHaveBeenCalledWith({
+    search: '  Nguyễn Thị Lan  ',
+    page: 2,
+    limit: 10,
+  });
+  expect(service.getLedger).not.toHaveBeenCalled();
+});
+
+it('rejects invalid public ledger lookups without echoing them', async () => {
+  const ledgerSearchPath = `${publicPath}/ledger/search`;
+  for (const body of [
+    {},
+    { search: null },
+    { search: 231234567 },
+    { search: '   ' },
+    { search: '  A  ' },
+    { search: 'Nguyễn\nThị Lan' },
+    { search: '\u202eNguyễn Lan' },
+    { search: '%%' },
+    { search: 'Nguyễn'.repeat(22) + ' Lan' },
+    { search: '231234567', page: 0 },
+    { search: '231234567', limit: 101 },
+  ]) {
+    const response = await http().post(ledgerSearchPath).send(body).expect(400);
+    if (typeof body.search === 'string' && body.search.trim().length > 0) {
+      expect(response.text).not.toContain(JSON.stringify(body.search));
+    }
+  }
+  expect(service.searchLedger).not.toHaveBeenCalled();
+});
+
+it('accepts official student IDs in public ledger lookups', async () => {
+  await http()
+    .post(`${publicPath}/ledger/search`)
+    .send({ search: 'it_123456' })
+    .expect(200, ledgerSearchPage);
+  expect(service.searchLedger).toHaveBeenCalledWith({ search: 'it_123456' });
+});
+
+it('enforces the public ledger search rate limit', async () => {
+  const time = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
+  try {
+    for (let index = 0; index < 20; index += 1) {
+      await http()
+        .post(`${publicPath}/ledger/search`)
+        .send({ search: '231234567' })
+        .expect(200);
+    }
+    await http()
+      .post(`${publicPath}/ledger/search`)
+      .send({ search: '231234567' })
+      .expect('Retry-After', '60')
+      .expect(429);
+  } finally {
+    time.mockRestore();
+  }
 });
 
 it('blocks unauthenticated and non-admin reconciliation', async () => {

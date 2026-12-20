@@ -136,3 +136,24 @@ export class CampaignDonationLedgerDto {
   @ApiProperty({ type: CampaignDonationLedgerMetaDto })
   meta!: CampaignDonationLedgerMetaDto;
 }
+
+class CampaignDonationLedgerSearchRowDto extends CampaignDonationLedgerRowDto {
+  @ApiProperty({ format: 'date-time', description: 'Confirmation time in UTC' })
+  confirmedAt!: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Masked donor label when available',
+    example: '*** Lan',
+  })
+  donorDisplayName!: string | null;
+}
+
+export class CampaignDonationLedgerSearchResultDto {
+  @ApiProperty({ type: [CampaignDonationLedgerSearchRowDto] })
+  data!: CampaignDonationLedgerSearchRowDto[];
+
+  @ApiProperty({ type: CampaignDonationLedgerMetaDto })
+  meta!: CampaignDonationLedgerMetaDto;
+}

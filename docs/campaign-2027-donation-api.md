@@ -12,6 +12,7 @@ Dùng địa chỉ backend của môi trường cần tích hợp. Các ví dụ
 | `POST /api/campaigns/2027/donations`                    | Công khai, cần `Idempotency-Key`                    | Biên nhận có QR và mã tra cứu riêng                                         |
 | `GET /api/campaigns/2027/donations/{id}`                | `Authorization: Bearer <statusToken>` của biên nhận | Số tiền, mã ủng hộ và trạng thái                                            |
 | `GET /api/campaigns/2027/donations/ledger`              | Công khai                                           | Sổ khoản đã xác nhận, mỗi dòng chỉ có ngày theo múi giờ Việt Nam và số tiền |
+| `POST /api/campaigns/2027/donations/ledger/search`      | Công khai                                           | Tra cứu khoản đã xác nhận theo đầy đủ MSSV hoặc họ tên                     |
 | `GET /api/admin/campaigns/2027/donations`               | JWT của tài khoản `ADMIN`                           | Danh sách đối soát, hỗ trợ `page`, `limit`, `status` và `search`            |
 | `POST /api/admin/campaigns/2027/donations/{id}/confirm` | JWT của tài khoản `ADMIN`                           | Khoản đã xác nhận cùng thời điểm và mã giao dịch ngân hàng nếu có           |
 | `DELETE /api/admin/campaigns/2027/donations/{id}`       | JWT của tài khoản `ADMIN`                           | Xóa mềm khoản ủng hộ, trả `204 No Content`                                  |
@@ -96,6 +97,22 @@ Content-Type: application/json
 ```
 
 Phản hồi `200 OK` trả khoản ủng hộ với `status: "CONFIRMED"`, `confirmedAt` và `bankTransactionRef`. Gửi lại xác nhận thủ công hoặc gửi lại cùng bằng chứng trên cùng biên nhận sẽ trả bản ghi đã xác nhận. Gửi mã giao dịch khác sau khi xác nhận, kể cả khi lần đầu xác nhận thủ công, trả `409`. Mỗi mã giao dịch ngân hàng chỉ xác nhận được một khoản.
+
+## Tra cứu sao kê theo MSSV hoặc họ tên
+
+Gửi JSON tới `POST /api/campaigns/2027/donations/ledger/search`. Dùng MSSV dạng chuỗi để giữ các số 0 ở đầu.
+
+```json
+{
+  "search": "Nguyễn Thị Lan",
+  "page": 1,
+  "limit": 20
+}
+```
+
+API tìm khớp toàn bộ MSSV hoặc họ tên, bỏ khoảng trắng đầu cuối và không phân biệt hoa thường. Nhập họ tên đúng dấu. Kết quả chỉ gồm các khoản đã xác nhận và còn trên sao kê. Mỗi dòng trả số tiền, ngày xác nhận theo giờ Việt Nam, thời điểm xác nhận theo UTC và nhãn tên đã che như `*** Lan` khi có. Tổng số và tổng tiền tính trên các khoản khớp.
+
+Phản hồi dùng `Cache-Control: no-store`. Yêu cầu không hợp lệ trả `400`. Khi vượt giới hạn tra cứu, API trả `429` và header `Retry-After`.
 
 ## Xóa khoản ủng hộ từ trang quản trị
 

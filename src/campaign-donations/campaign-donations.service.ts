@@ -18,9 +18,11 @@ import {
 import { generateVietQrPng } from '../orders/helpers/vietqr.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  CAMPAIGN_STUDENT_ID_PATTERN,
   MAX_CAMPAIGN_TRANSFER_CONTENT_LENGTH,
   MIN_CAMPAIGN_DONATION,
   hasBankEvidence,
+  type CampaignDonationLedgerSearchDto,
   type CampaignDonationPaginationDto,
   type CampaignDonationsQueryDto,
   type ConfirmCampaignDonationDto,
@@ -60,6 +62,15 @@ const ledgerDate = new Intl.DateTimeFormat('en-CA', {
   month: '2-digit',
   day: '2-digit',
 });
+
+function maskedDonorName(fullName: string | null): string | null {
+  const words = fullName?.trim().split(/\s+/);
+  if (!words || words.length < 2) return null;
+
+  const lastWord = words[words.length - 1];
+  const nameWord = /^\p{L}[\p{L}\p{M}]*(?:[-'’]\p{L}[\p{L}\p{M}]*)*$/u;
+  return nameWord.test(lastWord) ? '*** ' + lastWord : null;
+}
 
 const sha256 = (input: string) =>
   createHash('sha256').update(input).digest('hex');
@@ -204,6 +215,61 @@ export class CampaignDonationsService {
         total,
         pages: Math.ceil(total / limit),
         totalAmount: totals._sum.amount ?? 0,
+      },
+    };
+  }
+
+  async searchLedger({
+    search,
+    page = 1,
+    limit = 10,
+  }: CampaignDonationLedgerSearchDto) {
+    const value = search.trim();
+    const name = value.normalize('NFD').toLowerCase();
+    const studentMatch = CAMPAIGN_STUDENT_ID_PATTERN.test(value)
+      ? Prisma.sql`OR lower(student_id) = ${value.toLowerCase()}`
+      : Prisma.empty;
+    // Decomposing accents allows Vietnamese case matching even with the C locale.
+    // Đ does not decompose, so fold it explicitly.
+    const matched = Prisma.sql`
+      FROM campaign_2027_donations
+      WHERE status = 'CONFIRMED' AND deleted_at IS NULL AND confirmed_at IS NOT NULL
+        AND (
+          lower(translate(normalize(full_name, NFD), 'Đ', 'đ')) COLLATE "C" = ${name}
+          ${studentMatch}
+        )
+    `;
+    const [rows, [totals]] = await this.prisma.$transaction(
+      [
+        this.prisma.$queryRaw<
+          { confirmedAt: Date; amount: number; fullName: string | null }[]
+        >`
+          SELECT confirmed_at AS "confirmedAt", amount, full_name AS "fullName"
+          ${matched}
+          ORDER BY confirmed_at DESC, id DESC
+          LIMIT ${limit} OFFSET ${(page - 1) * limit}
+        `,
+        this.prisma.$queryRaw<[{ total: bigint; totalAmount: bigint }]>`
+          SELECT COUNT(*) AS total, COALESCE(SUM(amount), 0) AS "totalAmount"
+          ${matched}
+        `,
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+    const total = Number(totals.total);
+    return {
+      data: rows.map(({ confirmedAt, amount, fullName }) => ({
+        confirmedDate: ledgerDate.format(confirmedAt),
+        confirmedAt: confirmedAt.toISOString(),
+        amount,
+        donorDisplayName: maskedDonorName(fullName),
+      })),
+      meta: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+        totalAmount: Number(totals.totalAmount),
       },
     };
   }
@@ -359,7 +425,7 @@ export class CampaignDonationsService {
       !fullName ||
       fullName.length < 2 ||
       !studentId ||
-      !/^[A-Za-z0-9._-]{3,20}$/.test(studentId) ||
+      !CAMPAIGN_STUDENT_ID_PATTERN.test(studentId) ||
       !studentClass ||
       studentClass.length < 2
     ) {

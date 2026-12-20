@@ -127,14 +127,19 @@ function setup(overrides: Partial<typeof bankDetails> = {}) {
   const transaction = jest.fn((queries: Promise<unknown>[]) =>
     Promise.all(queries),
   );
+  const queryRaw = jest.fn<
+    Promise<unknown[]>,
+    [TemplateStringsArray, ...unknown[]]
+  >();
   const service = new CampaignDonationsService(
     {
       campaignDonation: db,
       $transaction: transaction,
+      $queryRaw: queryRaw,
     } as unknown as PrismaService,
     new ConfigService({ ...bankDetails, ...overrides }),
   );
-  return { db, rows, service, transaction };
+  return { db, rows, service, transaction, queryRaw };
 }
 
 const confirm = (transferCode: string, bankTransactionRef = 'REF-100') => ({
@@ -486,6 +491,77 @@ describe('CampaignDonationsService', () => {
     });
     expect(transaction).toHaveBeenCalledWith(expect.any(Array), {
       isolationLevel: 'RepeatableRead',
+    });
+  });
+
+  it.each([
+    {
+      search: '  ĐỖ Nguyễn Thị Lan  ',
+      expected: 'đỗ nguyễn thị lan',
+      studentMatch: false,
+    },
+    { search: '  it_123456  ', expected: 'it_123456', studentMatch: true },
+    { search: 'Lan', expected: 'lan', studentMatch: true },
+    {
+      search: "Nguyễn, Văn D'An",
+      expected: "nguyễn, văn d'an",
+      studentMatch: false,
+    },
+  ])(
+    'parameterizes $search and keeps public lookup rows masked',
+    async ({ search, expected, studentMatch }) => {
+      const { service, queryRaw } = setup();
+      queryRaw
+        .mockResolvedValueOnce([
+          {
+            confirmedAt: new Date('2027-01-02T10:00:00Z'),
+            amount: 5_000,
+            fullName: 'Nguyễn Thị Lan',
+          },
+        ])
+        .mockResolvedValueOnce([{ total: 5n, totalAmount: 25_000n }]);
+
+      await expect(
+        service.searchLedger({ search, page: 2, limit: 3 }),
+      ).resolves.toEqual({
+        data: [
+          {
+            confirmedAt: '2027-01-02T10:00:00.000Z',
+            confirmedDate: '2027-01-02',
+            amount: 5_000,
+            donorDisplayName: '*** Lan',
+          },
+        ],
+        meta: { page: 2, limit: 3, total: 5, pages: 2, totalAmount: 25_000 },
+      });
+      const [rowsQuery, totalsQuery] = queryRaw.mock.calls.map(
+        ([strings, ...values]) => Prisma.sql(strings, ...values),
+      );
+      const parameters = studentMatch
+        ? [expected.normalize('NFD'), expected]
+        : [expected.normalize('NFD')];
+      expect(rowsQuery.values).toEqual([...parameters, 3, 3]);
+      expect(totalsQuery.values).toEqual(parameters);
+      for (const query of [rowsQuery, totalsQuery]) {
+        expect(query.sql).toContain(
+          "status = 'CONFIRMED' AND deleted_at IS NULL",
+        );
+        expect(query.sql.includes('lower(student_id)')).toBe(studentMatch);
+        expect(query.sql).not.toContain(expected);
+      }
+    },
+  );
+
+  it('returns an empty public ledger search without falling back to all rows', async () => {
+    const { service, queryRaw } = setup();
+    queryRaw
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ total: 0n, totalAmount: 0n }]);
+    await expect(
+      service.searchLedger({ search: '231234567' }),
+    ).resolves.toEqual({
+      data: [],
+      meta: { page: 1, limit: 10, total: 0, pages: 0, totalAmount: 0 },
     });
   });
 

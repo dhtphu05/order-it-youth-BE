@@ -15,6 +15,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiBody,
   ApiCreatedResponse,
@@ -23,12 +24,14 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import {
+  CampaignDonationLedgerSearchDto,
   CampaignDonationPaginationDto,
   CampaignDonationsQueryDto,
   ConfirmCampaignDonationDto,
@@ -41,6 +44,7 @@ import {
   AdminCampaignDonationListDto,
   CampaignDonationConfigDto,
   CampaignDonationLedgerDto,
+  CampaignDonationLedgerSearchResultDto,
   CampaignDonationReceiptDto,
   CampaignDonationStatusDto,
 } from './campaign-donations.responses';
@@ -71,6 +75,21 @@ export class CampaignDonationsController {
   })
   getLedger(@Query() query: CampaignDonationPaginationDto) {
     return this.donations.getLedger(query);
+  }
+
+  @Post('ledger/search')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @ApiOkResponse({ type: CampaignDonationLedgerSearchResultDto })
+  @ApiBadRequestResponse({ description: 'Invalid search or pagination' })
+  @ApiTooManyRequestsResponse({ description: 'Rate limit exceeded' })
+  @ApiOperation({
+    summary: 'Search confirmed 2027 donations by full name or student ID',
+    description:
+      'Matches the complete name or student ID, ignoring case. Returns a masked donor label when available.',
+  })
+  searchLedger(@Body() body: CampaignDonationLedgerSearchDto) {
+    return this.donations.searchLedger(body);
   }
 
   @Post()
