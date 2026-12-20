@@ -14,7 +14,7 @@ Dùng địa chỉ backend của môi trường cần tích hợp. Các ví dụ
 | `GET /api/campaigns/2027/donations/ledger`              | Công khai                                           | Các khoản đã xác nhận với tên đã che, ngày chuyển, ngày xác nhận và số tiền |
 | `POST /api/campaigns/2027/donations/ledger/search`      | Công khai                                           | Tra cứu khoản đã xác nhận theo đầy đủ MSSV hoặc họ tên                     |
 | `GET /api/admin/campaigns/2027/donations`               | JWT của tài khoản `ADMIN`                           | Danh sách đối soát, hỗ trợ `page`, `limit`, `status` và `search`            |
-| `POST /api/admin/campaigns/2027/donations/{id}/confirm` | JWT của tài khoản `ADMIN`                           | Xác nhận khoản ủng hộ hoặc bổ sung ngày chuyển còn thiếu                    |
+| `POST /api/admin/campaigns/2027/donations/{id}/confirm` | JWT của tài khoản `ADMIN`                           | Xác nhận khoản ủng hộ đã đối chiếu                                         |
 | `DELETE /api/admin/campaigns/2027/donations/{id}`       | JWT của tài khoản `ADMIN`                           | Xóa mềm khoản ủng hộ, trả `204 No Content`                                  |
 
 ## Tạo khoản ủng hộ và hiển thị VietQR
@@ -84,7 +84,7 @@ Ban tổ chức kiểm tra sao kê trước khi xác nhận. Nếu nhiều biên
 
 Để ghi nhận xác nhận thủ công, gửi `POST /api/admin/campaigns/2027/donations/{id}/confirm` với header `Authorization: Bearer <ADMIN_JWT>` và bỏ body hoặc gửi `{}`. Khi xác nhận lần đầu theo cách này, API lưu người và thời điểm xác nhận, còn `bankTransactionRef` là `null`.
 
-Có thể gửi thêm `transferDate` ở dạng `YYYY-MM-DD` với ngày giao dịch thực tế trên sao kê theo múi giờ Việt Nam. Nếu khoản đã xác nhận và còn thiếu ngày chuyển, gửi `{"transferDate":"2027-01-13"}` để bổ sung ngày vào biên nhận cũ. Gửi lại cùng ngày trả `200`. Yêu cầu ghi một ngày khác khi khoản đã có ngày trả `409`.
+Backend lấy ngày chuyển từ thời điểm tạo request theo giờ Việt Nam. API vẫn nhận trường `transferDate` trong body để tương thích với ứng dụng cũ.
 
 Để API kiểm tra thông tin sao kê, gửi đủ `amount`, `transferCode` và `bankTransactionRef`. Trường `transferCode` trong body nhận **nội dung thực tế trên sao kê**, phải khớp `transferContent ?? transferCode` của biên nhận. Số tiền phải khớp với khoản đã tạo.
 
@@ -97,8 +97,7 @@ Content-Type: application/json
 {
   "amount": 50000,
   "transferCode": "123456789_27T1_NguyenVanAn_UngHoXTN2027",
-  "bankTransactionRef": "FT20270113-0001",
-  "transferDate": "2027-01-13"
+  "bankTransactionRef": "FT20270113-0001"
 }
 ```
 
@@ -120,7 +119,7 @@ Gửi JSON tới `POST /api/campaigns/2027/donations/ledger/search`. Dùng MSSV 
 
 API tìm khớp toàn bộ MSSV hoặc họ tên, bỏ khoảng trắng đầu cuối và không phân biệt hoa thường. Nhập họ tên đúng dấu. Kết quả chỉ gồm các khoản đã xác nhận và còn trên sao kê. Tổng số và tổng tiền tính trên các khoản khớp.
 
-Danh sách mặc định và kết quả tra cứu đều trả `amount`, `confirmedDate`, `transferDate` và `donorDisplayName`. `confirmedDate` là ngày xác nhận theo giờ Việt Nam. `transferDate` là ngày chuyển đã ghi từ sao kê hoặc `null` khi chưa có thông tin. `donorDisplayName` có dạng `*** Lan` hoặc `null` khi thiếu tên phù hợp để che. Kết quả tra cứu trả thêm `confirmedAt` theo UTC.
+Danh sách mặc định và kết quả tra cứu đều trả `amount`, `confirmedDate`, `transferDate` và `donorDisplayName`. Cả hai trường ngày đều dùng múi giờ Việt Nam. `confirmedDate` là ngày Admin xác nhận khoản ủng hộ. `transferDate` là ngày tạo request từ `createdAt`, ở dạng `YYYY-MM-DD`. `donorDisplayName` có dạng `*** Lan` hoặc `null` khi thiếu tên phù hợp để che. Kết quả tra cứu trả thêm `confirmedAt` theo UTC.
 
 Phản hồi dùng `Cache-Control: no-store`. Yêu cầu không hợp lệ trả `400`. Khi vượt giới hạn tra cứu, API trả `429` và header `Retry-After`.
 

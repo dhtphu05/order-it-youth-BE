@@ -70,7 +70,7 @@
     },
     "/api/campaigns/2027/donations/ledger/search": {
       "post": {
-        "description": "Matches the complete name or student ID, ignoring case. Returns a masked donor label and the recorded transfer date when available.",
+        "description": "Matches the complete name or student ID, ignoring case. Returns the request date and a masked donor label when available.",
         "operationId": "CampaignDonationsController_searchLedger",
         "parameters": [],
         "requestBody": {
@@ -257,7 +257,7 @@
     },
     "/api/admin/campaigns/2027/donations/{id}/confirm": {
       "post": {
-        "description": "Confirm manually or send the three bank statement fields for an exact match. Optionally record the transfer date on a new or previously confirmed donation.",
+        "description": "Confirm manually or send the three bank statement fields for an exact match. The transfer date is derived from the donation request.",
         "operationId": "AdminCampaignDonationsController_confirm",
         "parameters": [
           {
@@ -391,8 +391,7 @@
           "transferDate": {
             "type": "string",
             "format": "date",
-            "nullable": true,
-            "description": "Recorded bank statement transfer date in Vietnam local time"
+            "description": "Donation request creation date in Vietnam local time"
           },
           "donorDisplayName": {
             "type": "string",
@@ -655,8 +654,7 @@
           "transferDate": {
             "type": "string",
             "format": "date",
-            "nullable": true,
-            "description": "Recorded bank statement transfer date in Vietnam local time"
+            "description": "Donation request creation date in Vietnam local time"
           },
           "bankTransactionRef": {
             "type": "string",
@@ -727,8 +725,9 @@
           "transferDate": {
             "type": "string",
             "format": "date",
-            "description": "Bank statement transfer date in Vietnam local time",
-            "example": "2027-01-17"
+            "description": "Legacy input, accepted for compatibility. The response date comes from the donation request.",
+            "example": "2027-01-17",
+            "deprecated": true
           },
           "amount": {
             "type": "number",
@@ -787,8 +786,7 @@
           "transferDate": {
             "type": "string",
             "format": "date",
-            "nullable": true,
-            "description": "Recorded bank statement transfer date in Vietnam local time"
+            "description": "Donation request creation date in Vietnam local time"
           },
           "donorDisplayName": {
             "type": "string",

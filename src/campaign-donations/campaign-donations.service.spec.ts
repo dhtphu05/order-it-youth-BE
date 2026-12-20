@@ -25,6 +25,7 @@ const donor = {
   studentClass: 'TEST 101',
 };
 const studentMemo = 'S01234567_TEST101_TestStudent_UngHoXTN2027';
+const createdAt = new Date('2026-12-31T18:30:00Z');
 
 const duplicate = () =>
   new Prisma.PrismaClientKnownRequestError('Duplicate', {
@@ -61,6 +62,7 @@ function setup(overrides: Partial<typeof bankDetails> = {}) {
         }
         const row = {
           status: 'PENDING',
+          createdAt,
           confirmedAt: null,
           transferDate: null,
           bankTransactionRef: null,
@@ -77,20 +79,14 @@ function setup(overrides: Partial<typeof bankDetails> = {}) {
         where,
         data,
       }: {
-        where: {
-          id: string;
-          status?: string;
-          deletedAt?: null;
-          transferDate?: null;
-        };
+        where: { id: string; status?: string; deletedAt?: null };
         data: Prisma.CampaignDonationUncheckedUpdateManyInput;
       }) => {
         const oldRecord = rows.get(where.id);
         if (
           !oldRecord ||
           (where.status && oldRecord.status !== where.status) ||
-          (where.deletedAt === null && oldRecord.deletedAt !== null) ||
-          (where.transferDate === null && oldRecord.transferDate !== null)
+          (where.deletedAt === null && oldRecord.deletedAt !== null)
         )
           return Promise.resolve({ count: 0 });
         if (
@@ -375,7 +371,7 @@ describe('CampaignDonationsService', () => {
   it('atomically records exact confirmation once, including the admin and time', async () => {
     const { service, db, rows } = setup();
     const receipt = await service.create(randomUUID(), donor);
-    const input = { ...confirm(studentMemo), transferDate: '2027-01-01' };
+    const input = { ...confirm(studentMemo), transferDate: '2026-12-29' };
     await expect(
       service.confirm(receipt.id, confirm(receipt.transferCode), actor),
     ).rejects.toMatchObject({
@@ -394,9 +390,7 @@ describe('CampaignDonationsService', () => {
     });
     expect(confirmed).not.toHaveProperty('requestHash');
     expect(rows.get(receipt.id)?.confirmedBy).toBe(actor);
-    expect(rows.get(receipt.id)?.transferDate).toEqual(
-      new Date('2027-01-01T00:00:00.000Z'),
-    );
+    expect(rows.get(receipt.id)?.transferDate).toBeNull();
     await expect(
       service.confirm(receipt.id, input, actor),
     ).resolves.toStrictEqual(confirmed);
@@ -423,7 +417,7 @@ describe('CampaignDonationsService', () => {
     expect(result).toMatchObject({
       status: 'CONFIRMED',
       bankTransactionRef: null,
-      transferDate: null,
+      transferDate: '2027-01-01',
     });
     expect(rows.get(receipt.id)).toMatchObject({
       confirmedBy: actor,
@@ -435,8 +429,8 @@ describe('CampaignDonationsService', () => {
     expect(db.updateMany).toHaveBeenCalledTimes(1);
   });
 
-  it('adds a transfer date to an older confirmation once without changing its audit', async () => {
-    const { service, rows } = setup();
+  it('replays older confirmations without changing their request date or audit', async () => {
+    const { service, db, rows } = setup();
     const receipt = await service.create(randomUUID(), donor);
     const before = await service.confirm(receipt.id, {}, actor);
     const otherAdmin = randomUUID();
@@ -450,25 +444,17 @@ describe('CampaignDonationsService', () => {
     ).rejects.toMatchObject({ status: 409 });
     expect(rows.get(receipt.id)?.transferDate).toBeNull();
 
-    const results = await Promise.allSettled([
-      service.confirm(receipt.id, { transferDate: '2027-01-01' }, otherAdmin),
-      service.confirm(receipt.id, { transferDate: '2027-01-02' }, actor),
-    ]);
-    const recordedDate =
-      results[0].status === 'fulfilled' ? '2027-01-01' : '2027-01-02';
-    expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(
-      1,
-    );
-    expect(results).toContainEqual({
-      status: 'fulfilled',
-      value: { ...before, transferDate: recordedDate },
+    const oldStoredDate = new Date('2026-12-29T00:00:00Z');
+    rows.set(receipt.id, {
+      ...rows.get(receipt.id),
+      transferDate: oldStoredDate,
     });
-    const rejected = results.find((result) => result.status === 'rejected');
-    expect(rejected?.reason).toMatchObject({ status: 409 });
     expect(rows.get(receipt.id)?.confirmedBy).toBe(actor);
     await expect(
-      service.confirm(receipt.id, { transferDate: recordedDate }, actor),
-    ).resolves.toEqual({ ...before, transferDate: recordedDate });
+      service.confirm(receipt.id, { transferDate: '2026-12-30' }, otherAdmin),
+    ).resolves.toEqual({ ...before, transferDate: '2027-01-01' });
+    expect(rows.get(receipt.id)?.transferDate).toBe(oldStoredDate);
+    expect(db.updateMany).toHaveBeenCalledTimes(1);
   });
 
   it('soft-deletes confirmed donations, retains their audit and blocks replay', async () => {
@@ -539,6 +525,7 @@ describe('CampaignDonationsService', () => {
     expect(result.meta).toEqual({ page: 2, limit: 1, total: 1, pages: 1 });
     expect(result.data[0]).not.toHaveProperty('idempotencyHash');
     expect(result.data[0]).not.toHaveProperty('requestHash');
+    expect(result.data[0].transferDate).toBe('2027-01-01');
     const [request] = db.findMany.mock.calls[0];
     expect(request.where?.status).toBe('PENDING');
     expect(request.where?.OR).toContainEqual({
@@ -572,7 +559,8 @@ describe('CampaignDonationsService', () => {
         id: 'internal-donation-id',
         amount: 50_000,
         confirmedAt: new Date('2027-01-01T18:07:00Z'),
-        transferDate: new Date('2027-01-01T00:00:00Z'),
+        createdAt,
+        transferDate: new Date('2026-12-29T00:00:00Z'),
         transferCode: 'PRIVATE',
         fullName: 'Private Student',
         studentId: 'PRIVATE',
@@ -608,7 +596,7 @@ describe('CampaignDonationsService', () => {
       orderBy: [{ confirmedAt: 'desc' }, { id: 'desc' }],
       select: {
         confirmedAt: true,
-        transferDate: true,
+        createdAt: true,
         amount: true,
         fullName: true,
       },
@@ -644,7 +632,8 @@ describe('CampaignDonationsService', () => {
         .mockResolvedValueOnce([
           {
             confirmedAt: new Date('2027-01-02T10:00:00Z'),
-            transferDate: new Date('2027-01-01T00:00:00Z'),
+            createdAt,
+            transferDate: new Date('2026-12-29T00:00:00Z'),
             amount: 5_000,
             fullName: 'Nguyễn Thị Lan',
             studentEmail: 'private@example.test',
@@ -669,7 +658,7 @@ describe('CampaignDonationsService', () => {
       const [rowsQuery, totalsQuery] = queryRaw.mock.calls.map(
         ([strings, ...values]) => Prisma.sql(strings, ...values),
       );
-      expect(rowsQuery.sql).toContain('transfer_date AS "transferDate"');
+      expect(rowsQuery.sql).toContain('created_at AS "createdAt"');
       const parameters = studentMatch
         ? [expected.normalize('NFD'), expected]
         : [expected.normalize('NFD')];
@@ -685,10 +674,11 @@ describe('CampaignDonationsService', () => {
     },
   );
 
-  it('returns null for unknown transfer dates and keeps single-token names private', async () => {
+  it('uses the request date for older donations and keeps single-token names private', async () => {
     const { service, db, queryRaw } = setup();
     const row = {
       confirmedAt,
+      createdAt,
       amount: 5_000,
       fullName: 'Lan',
       transferDate: null,
@@ -697,7 +687,9 @@ describe('CampaignDonationsService', () => {
     queryRaw
       .mockResolvedValueOnce([row])
       .mockResolvedValueOnce([{ total: 1n, totalAmount: 5_000n }]);
-    const expected = { data: [{ transferDate: null, donorDisplayName: null }] };
+    const expected = {
+      data: [{ transferDate: '2027-01-01', donorDisplayName: null }],
+    };
     await expect(service.getLedger({})).resolves.toMatchObject(expected);
     await expect(
       service.searchLedger({ search: 'Lan' }),

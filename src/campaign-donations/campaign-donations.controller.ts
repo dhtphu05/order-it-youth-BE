@@ -86,7 +86,7 @@ export class CampaignDonationsController {
   @ApiOperation({
     summary: 'Search confirmed 2027 donations by full name or student ID',
     description:
-      'Matches the complete name or student ID, ignoring case. Returns a masked donor label and the recorded transfer date when available.',
+      'Matches the complete name or student ID, ignoring case. Returns the request date and a masked donor label when available.',
   })
   searchLedger(@Body() body: CampaignDonationLedgerSearchDto) {
     return this.donations.searchLedger(body);
@@ -149,7 +149,7 @@ export class AdminCampaignDonationsController {
   @ApiOperation({
     summary: 'Confirm a transfer verified by a campaign administrator',
     description:
-      'Confirm manually or send the three bank statement fields for an exact match. Optionally record the transfer date on a new or previously confirmed donation.',
+      'Confirm manually or send the three bank statement fields for an exact match. The transfer date is derived from the donation request.',
   })
   confirm(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -166,9 +166,7 @@ export class AdminCampaignDonationsController {
         Array.isArray(rawBody) ||
         Object.keys(rawBody).some((key) => key !== 'transferDate'))
     ) {
-      throw new BadRequestException(
-        'Xác nhận thủ công chỉ nhận thêm ngày chuyển khoản.',
-      );
+      throw new BadRequestException('Dữ liệu xác nhận thủ công không hợp lệ.');
     }
     return this.donations.confirm(id, evidence, request.user?.id);
   }

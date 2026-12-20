@@ -107,10 +107,9 @@ export class AdminCampaignDonationDto extends OmitType(
   @ApiProperty({
     type: String,
     format: 'date',
-    nullable: true,
-    description: 'Recorded bank statement transfer date in Vietnam local time',
+    description: 'Donation request creation date in Vietnam local time',
   })
-  transferDate!: string | null;
+  transferDate!: string;
 
   @ApiProperty({ type: String, nullable: true })
   bankTransactionRef!: string | null;
@@ -151,10 +150,9 @@ class CampaignDonationLedgerRowDto {
   @ApiProperty({
     type: String,
     format: 'date',
-    nullable: true,
-    description: 'Recorded bank statement transfer date in Vietnam local time',
+    description: 'Donation request creation date in Vietnam local time',
   })
-  transferDate!: string | null;
+  transferDate!: string;
 
   @ApiProperty({
     type: String,

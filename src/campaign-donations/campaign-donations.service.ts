@@ -47,21 +47,12 @@ const adminSelection = {
   studentEmail: true,
   createdAt: true,
   confirmedAt: true,
-  transferDate: true,
   bankTransactionRef: true,
 } satisfies Prisma.CampaignDonationSelect;
 
 type AdminDonation = Prisma.CampaignDonationGetPayload<{
   select: typeof adminSelection;
 }>;
-
-const dateOnly = (date: Date | null) =>
-  date?.toISOString().slice(0, 10) ?? null;
-
-const asAdminDonation = ({ transferDate, ...record }: AdminDonation) => ({
-  ...record,
-  transferDate: dateOnly(transferDate),
-});
 
 const statusSelection = {
   transferCode: true,
@@ -75,6 +66,11 @@ const ledgerDate = new Intl.DateTimeFormat('en-CA', {
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
+});
+
+const asAdminDonation = (record: AdminDonation) => ({
+  ...record,
+  transferDate: ledgerDate.format(record.createdAt),
 });
 
 function maskedDonorName(fullName: string | null): string | null {
@@ -213,7 +209,7 @@ export class CampaignDonationsService {
           orderBy: [{ confirmedAt: 'desc' }, { id: 'desc' }],
           select: {
             confirmedAt: true,
-            transferDate: true,
+            createdAt: true,
             amount: true,
             fullName: true,
           },
@@ -228,10 +224,10 @@ export class CampaignDonationsService {
     );
     const total = totals._count._all;
     return {
-      data: rows.map(({ confirmedAt, transferDate, amount, fullName }) => ({
+      data: rows.map(({ confirmedAt, createdAt, amount, fullName }) => ({
         // The query includes only confirmed rows with a confirmation timestamp.
         confirmedDate: ledgerDate.format(confirmedAt!),
-        transferDate: dateOnly(transferDate),
+        transferDate: ledgerDate.format(createdAt),
         amount,
         donorDisplayName: maskedDonorName(fullName),
       })),
@@ -268,12 +264,12 @@ export class CampaignDonationsService {
         this.prisma.$queryRaw<
           {
             confirmedAt: Date;
-            transferDate: Date | null;
+            createdAt: Date;
             amount: number;
             fullName: string | null;
           }[]
         >`
-          SELECT confirmed_at AS "confirmedAt", transfer_date AS "transferDate",
+          SELECT confirmed_at AS "confirmedAt", created_at AS "createdAt",
             amount, full_name AS "fullName"
           ${matched}
           ORDER BY confirmed_at DESC, id DESC
@@ -288,10 +284,10 @@ export class CampaignDonationsService {
     );
     const total = Number(totals.total);
     return {
-      data: rows.map(({ confirmedAt, transferDate, amount, fullName }) => ({
+      data: rows.map(({ confirmedAt, createdAt, amount, fullName }) => ({
         confirmedDate: ledgerDate.format(confirmedAt),
         confirmedAt: confirmedAt.toISOString(),
-        transferDate: dateOnly(transferDate),
+        transferDate: ledgerDate.format(createdAt),
         amount,
         donorDisplayName: maskedDonorName(fullName),
       })),
@@ -352,9 +348,6 @@ export class CampaignDonationsService {
     actor: string | undefined,
   ) {
     const confirmedBy = this.requireActor(actor);
-    const transferDate = input.transferDate
-      ? new Date(`${input.transferDate}T00:00:00.000Z`)
-      : null;
     const bankTransactionRef =
       input.bankTransactionRef?.trim().toUpperCase() ?? null;
 
@@ -380,24 +373,33 @@ export class CampaignDonationsService {
         throw new ConflictException('Mã chuyển khoản hoặc số tiền không khớp.');
       }
     }
-    if (
-      donation.status === 'CONFIRMED' &&
-      bankTransactionRef !== null &&
-      donation.bankTransactionRef !== bankTransactionRef
-    ) {
+    if (donation.status === 'CONFIRMED') {
+      if (
+        !bankTransactionRef ||
+        donation.bankTransactionRef === bankTransactionRef
+      )
+        return asAdminDonation(donation);
       throw new ConflictException('Khoản ủng hộ này đã được xác nhận.');
     }
 
-    let current: AdminDonation | null = donation;
-    if (donation.status === 'PENDING') {
-      await this.confirmPending(
-        id,
-        confirmedBy,
-        bankTransactionRef,
-        transferDate,
-      );
-      current = await getDonation();
+    try {
+      await this.prisma.campaignDonation.updateMany({
+        where: { id, status: 'PENDING', deletedAt: null },
+        data: {
+          status: 'CONFIRMED',
+          bankTransactionRef,
+          confirmedBy,
+          confirmedAt: new Date(),
+        },
+      });
+    } catch (error) {
+      if (isDuplicate(error)) {
+        throw new ConflictException('Mã giao dịch ngân hàng đã được sử dụng.');
+      }
+      throw error;
     }
+
+    const current = await getDonation();
     if (
       current?.status !== 'CONFIRMED' ||
       (bankTransactionRef !== null &&
@@ -407,49 +409,7 @@ export class CampaignDonationsService {
         'Khoản ủng hộ đã thay đổi. Vui lòng tải lại danh sách.',
       );
     }
-
-    if (transferDate && current.transferDate === null) {
-      // Add a missing date without overwriting another admin's update.
-      await this.prisma.campaignDonation.updateMany({
-        where: { id, status: 'CONFIRMED', deletedAt: null, transferDate: null },
-        data: { transferDate },
-      });
-      current = await getDonation();
-    }
-    if (
-      !current ||
-      (transferDate && dateOnly(current.transferDate) !== input.transferDate)
-    ) {
-      throw new ConflictException(
-        'Ngày chuyển khoản đã thay đổi. Vui lòng tải lại danh sách.',
-      );
-    }
     return asAdminDonation(current);
-  }
-
-  private async confirmPending(
-    id: string,
-    confirmedBy: string,
-    bankTransactionRef: string | null,
-    transferDate: Date | null,
-  ) {
-    try {
-      await this.prisma.campaignDonation.updateMany({
-        where: { id, status: 'PENDING', deletedAt: null },
-        data: {
-          status: 'CONFIRMED',
-          bankTransactionRef,
-          confirmedBy,
-          confirmedAt: new Date(),
-          transferDate,
-        },
-      });
-    } catch (error) {
-      if (isDuplicate(error)) {
-        throw new ConflictException('Mã giao dịch ngân hàng đã được sử dụng.');
-      }
-      throw error;
-    }
   }
 
   async remove(id: string, actor: string | undefined) {

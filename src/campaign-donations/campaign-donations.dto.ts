@@ -134,7 +134,9 @@ export class ConfirmCampaignDonationDto {
   @ApiPropertyOptional({
     type: String,
     format: 'date',
-    description: 'Bank statement transfer date in Vietnam local time',
+    deprecated: true,
+    description:
+      'Legacy input, accepted for compatibility. The response date comes from the donation request.',
     example: '2027-01-17',
   })
   @ValidateIf((_, value: unknown) => value !== undefined)
