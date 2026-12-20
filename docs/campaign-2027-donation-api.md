@@ -8,7 +8,7 @@ Dùng địa chỉ backend của môi trường cần tích hợp. Các ví dụ
 
 | Phương thức và đường dẫn                                | Quyền truy cập                                      | Kết quả                                                                     |
 | ------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------- |
-| `GET /api/campaigns/2027/donations/config`              | Công khai                                           | `enabled` và `minAmount` tính theo VND                                      |
+| `GET /api/campaigns/2027/donations/config`              | Công khai                                           | `enabled`, `minAmount` tính theo VND và `studentEmailSupported`                                      |
 | `POST /api/campaigns/2027/donations`                    | Công khai, cần `Idempotency-Key`                    | Biên nhận có QR và mã tra cứu riêng                                         |
 | `GET /api/campaigns/2027/donations/{id}`                | `Authorization: Bearer <statusToken>` của biên nhận | Số tiền, mã ủng hộ và trạng thái                                            |
 | `GET /api/campaigns/2027/donations/ledger`              | Công khai                                           | Sổ khoản đã xác nhận, mỗi dòng chỉ có ngày theo múi giờ Việt Nam và số tiền |
@@ -20,6 +20,8 @@ Dùng địa chỉ backend của môi trường cần tích hợp. Các ví dụ
 ## Tạo khoản ủng hộ và hiển thị VietQR
 
 Đọc `config` trước khi mở form. Số tiền là số nguyên theo VND, từ `minAmount` đến `2147483647`. Với `donorType: "student"`, gửi họ tên, mã số sinh viên và lớp. Với `donorType: "guest"`, họ tên là tùy chọn.
+
+Khi `studentEmailSupported` là `true`, website hiển thị ô email cho sinh viên. Gửi `studentEmail` để lưu địa chỉ nhận giấy chứng nhận. API bỏ khoảng trắng hai đầu và kiểm tra email tối đa 254 ký tự. API vẫn nhận biên nhận sinh viên từ các tích hợp cũ chưa gửi email.
 
 Tạo UUID v4 cho mỗi lần gửi khoản ủng hộ mới. Nếu phải gửi lại cùng khoản do mất kết nối hoặc lỗi tạm thời, dùng lại khóa và dữ liệu cũ để API trả về cùng biên nhận. Khi người dùng đổi thông tin và gửi khoản mới, tạo UUID mới.
 
@@ -34,7 +36,8 @@ Idempotency-Key: f25ae72b-dc9d-4c59-b68b-dc467ad1eb19
   "amount": 50000,
   "fullName": "Nguyễn Văn An",
   "studentId": "123456789",
-  "studentClass": "27T1"
+  "studentClass": "27T1",
+  "studentEmail": "sinhvien@example.com"
 }
 ```
 
@@ -98,6 +101,8 @@ Content-Type: application/json
 
 Phản hồi `200 OK` trả khoản ủng hộ với `status: "CONFIRMED"`, `confirmedAt` và `bankTransactionRef`. Gửi lại xác nhận thủ công hoặc gửi lại cùng bằng chứng trên cùng biên nhận sẽ trả bản ghi đã xác nhận. Gửi mã giao dịch khác sau khi xác nhận, kể cả khi lần đầu xác nhận thủ công, trả `409`. Mỗi mã giao dịch ngân hàng chỉ xác nhận được một khoản.
 
+`studentEmail` xuất hiện trong danh sách và kết quả xác nhận dành cho quản trị viên. API trả `null` cho khách ủng hộ và biên nhận sinh viên chưa có email.
+
 ## Tra cứu sao kê theo MSSV hoặc họ tên
 
 Gửi JSON tới `POST /api/campaigns/2027/donations/ledger/search`. Dùng MSSV dạng chuỗi để giữ các số 0 ở đầu.
@@ -139,7 +144,7 @@ Sau khi xóa, khoản ủng hộ được loại khỏi danh sách quản trị,
 
 ## Cấu hình website tích hợp
 
-1. Áp dụng các migration theo thứ tự trước khi chạy API mới, bao gồm lưu nội dung chuyển khoản và bổ sung thao tác quản trị. [Lưu nội dung chuyển khoản](../prisma/migrations/20261207120000_campaign_2027_transfer_content/migration.sql) · [Thao tác quản trị](../prisma/migrations/20261220160000_campaign_2027_admin_actions/migration.sql)
+1. Áp dụng các migration theo thứ tự trước khi chạy API mới, bao gồm lưu nội dung chuyển khoản và bổ sung thao tác quản trị. [Lưu nội dung chuyển khoản](../prisma/migrations/20261207120000_campaign_2027_transfer_content/migration.sql) · [Thao tác quản trị](../prisma/migrations/20261220160000_campaign_2027_admin_actions/migration.sql) · [Email sinh viên](../prisma/migrations/20261222120000_campaign_2027_student_email/migration.sql)
 2. Cấu hình các biến `CAMPAIGN_2027_VIETQR_BANK_CODE`, `CAMPAIGN_2027_VIETQR_BANK_NAME`, `CAMPAIGN_2027_VIETQR_ACCOUNT_NO`, `CAMPAIGN_2027_VIETQR_ACCOUNT_NAME` và `CAMPAIGN_2027_STATUS_SECRET` trên backend. Giữ secret tra cứu nhất quán giữa các bản triển khai để biên nhận đã phát hành vẫn tra cứu được.
 3. Nếu trình duyệt gọi API trực tiếp, thêm origin đầy đủ của website vào `CORS_ORIGINS`. Biến này thay danh sách mặc định khi có giá trị, vì vậy đưa cả các origin đang sử dụng vào danh sách, phân cách bằng dấu phẩy. Ví dụ `CORS_ORIGINS=https://ung-ho.example.com,https://admin.example.com`.
 4. Triển khai API và các ứng dụng hiểu `transferContent` cùng định dạng ảnh mới. Kiểm tra tạo biên nhận, QR và đối soát trên môi trường test trước khi mở nhận bằng `CAMPAIGN_2027_DONATIONS_ENABLED=true`.

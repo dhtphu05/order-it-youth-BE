@@ -675,6 +675,7 @@ model CampaignDonation {
   fullName           String?                   @map("full_name") @db.VarChar(120)
   studentId          String?                   @map("student_id") @db.VarChar(20)
   studentClass       String?                   @map("student_class") @db.VarChar(60)
+  studentEmail       String?                   @map("student_email") @db.VarChar(254)
   amount             Int
   status             CampaignDonationStatus    @default(PENDING)
   bankCode           String                    @map("bank_code") @db.Char(6)

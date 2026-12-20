@@ -1,7 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { PrismaService } from '../prisma/prisma.service';
 import { CampaignDonationLedgerSearchDto } from './campaign-donations.dto';
 import { CampaignDonationsService } from './campaign-donations.service';
@@ -160,7 +160,11 @@ describe('CampaignDonationsService', () => {
     'stays closed without explicit enablement and valid dedicated config',
     async (overrides) => {
       const { service, db } = setup(overrides);
-      expect(service.getConfig()).toEqual({ enabled: false, minAmount: 5_000 });
+      expect(service.getConfig()).toEqual({
+        enabled: false,
+        minAmount: 5_000,
+        studentEmailSupported: true,
+      });
       await expect(service.create(randomUUID(), donor)).rejects.toMatchObject({
         status: 503,
       });
@@ -197,6 +201,18 @@ describe('CampaignDonationsService', () => {
     expect(rows.get(receipt.id)).toMatchObject({
       studentId: donor.studentId,
       transferContent: studentMemo,
+      studentEmail: null,
+      requestHash: createHash('sha256')
+        .update(
+          JSON.stringify({
+            amount: donor.amount,
+            donorType: donor.donorType,
+            fullName: donor.fullName,
+            studentId: donor.studentId,
+            studentClass: donor.studentClass,
+          }),
+        )
+        .digest('hex'),
     });
     await expect(
       service.getStatus(receipt.id, `Bearer ${receipt.statusToken}`),
@@ -212,6 +228,55 @@ describe('CampaignDonationsService', () => {
     await expect(
       service.getStatus(randomUUID(), `Bearer ${receipt.statusToken}`),
     ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('keeps student email private while making it available for admin certification', async () => {
+    const { service, rows } = setup();
+    const key = randomUUID();
+    const studentEmail = 'sv.certificate@example.test';
+    const receipt = await service.create(key, {
+      ...donor,
+      studentEmail: '  ' + studentEmail + '  ',
+    });
+
+    expect(rows.get(receipt.id)).toMatchObject({ studentEmail });
+    expect(receipt.transferContent).toBe(studentMemo);
+    expect(receipt).not.toHaveProperty('studentEmail');
+    await expect(
+      service.getStatus(receipt.id, 'Bearer ' + receipt.statusToken),
+    ).resolves.not.toHaveProperty('studentEmail');
+    await expect(
+      service.create(key, { ...donor, studentEmail }),
+    ).resolves.toEqual(receipt);
+    await expect(
+      service.create(key, { ...donor, studentEmail: 'different@example.test' }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(service.create(key, donor)).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(service.list({})).resolves.toMatchObject({
+      data: [{ studentEmail }],
+    });
+    await expect(service.confirm(receipt.id, {}, actor)).resolves.toMatchObject(
+      {
+        status: 'CONFIRMED',
+        studentEmail,
+      },
+    );
+  });
+
+  it('does not store or fingerprint email addresses supplied by guests', async () => {
+    const { service, rows } = setup();
+    const key = randomUUID();
+    const guest = { donorType: 'guest' as const, amount: 5_000 };
+    const receipt = await service.create(key, {
+      ...guest,
+      studentEmail: 'guest@example.test',
+    });
+
+    expect(rows.get(receipt.id)).toHaveProperty('studentEmail', null);
+    expect(receipt).not.toHaveProperty('studentEmail');
+    await expect(service.create(key, guest)).resolves.toEqual(receipt);
   });
 
   it('uses the original memo for an issued receipt from before the format change', async () => {
@@ -519,6 +584,7 @@ describe('CampaignDonationsService', () => {
             confirmedAt: new Date('2027-01-02T10:00:00Z'),
             amount: 5_000,
             fullName: 'Nguyễn Thị Lan',
+            studentEmail: 'private@example.test',
           },
         ])
         .mockResolvedValueOnce([{ total: 5n, totalAmount: 25_000n }]);

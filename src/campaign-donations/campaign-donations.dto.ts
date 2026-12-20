@@ -1,5 +1,6 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsEmail,
   IsIn,
   IsInt,
   IsOptional,
@@ -15,6 +16,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 export const MIN_CAMPAIGN_DONATION = 5_000;
 export const MAX_CAMPAIGN_DONATION = 2_147_483_647;
 export const MAX_CAMPAIGN_TRANSFER_CONTENT_LENGTH = 95;
+export const MAX_CAMPAIGN_STUDENT_EMAIL_LENGTH = 254;
 const donorTypes = ['student', 'guest'] as const;
 export const CAMPAIGN_DONATION_STATUSES = ['PENDING', 'CONFIRMED'] as const;
 export const CAMPAIGN_STUDENT_ID_PATTERN = /^[A-Za-z0-9._-]{3,20}$/;
@@ -52,6 +54,22 @@ export class CreateCampaignDonationDto {
   @MaxLength(60)
   @Matches(/^[^\p{Cc}]*$/u)
   studentClass?: string;
+
+  @ApiPropertyOptional({
+    format: 'email',
+    maxLength: MAX_CAMPAIGN_STUDENT_EMAIL_LENGTH,
+    description: 'Email for electronic certificate delivery to a student donor',
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @ValidateIf(
+    ({ donorType }: CreateCampaignDonationDto, value: unknown) =>
+      donorType === 'student' && value !== undefined,
+  )
+  @IsEmail({}, { message: 'Email sinh viên không hợp lệ.' })
+  @MaxLength(MAX_CAMPAIGN_STUDENT_EMAIL_LENGTH)
+  studentEmail?: string;
 }
 
 export class CampaignDonationPaginationDto {

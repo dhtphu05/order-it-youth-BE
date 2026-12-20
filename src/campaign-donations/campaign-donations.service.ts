@@ -44,6 +44,7 @@ const adminSelection = {
   fullName: true,
   studentId: true,
   studentClass: true,
+  studentEmail: true,
   createdAt: true,
   confirmedAt: true,
   bankTransactionRef: true,
@@ -97,6 +98,7 @@ export class CampaignDonationsService {
     return {
       enabled: Boolean(this.getReceiver()),
       minAmount: MIN_CAMPAIGN_DONATION,
+      studentEmailSupported: true,
     };
   }
 
@@ -113,9 +115,12 @@ export class CampaignDonationsService {
     }
 
     const donor = this.readDonor(input);
+    const studentEmail =
+      donor.donorType === 'student' ? input.studentEmail?.trim() : undefined;
     const idempotencyHash = sha256(idempotencyKey.toLowerCase());
+    // JSON omits an undefined email, preserving fingerprints of older requests.
     const requestHash = sha256(
-      JSON.stringify({ amount: input.amount, ...donor }),
+      JSON.stringify({ amount: input.amount, ...donor, studentEmail }),
     );
     const findPrevious = () =>
       this.prisma.campaignDonation.findUnique({ where: { idempotencyHash } });
@@ -134,6 +139,7 @@ export class CampaignDonationsService {
       const donation = await this.prisma.campaignDonation.create({
         data: {
           ...donor,
+          studentEmail: studentEmail ?? null,
           ...receiver.recipient,
           amount: input.amount,
           transferCode: `XTN27${randomBytes(8).toString('hex').toUpperCase()}`,

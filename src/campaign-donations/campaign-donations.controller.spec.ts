@@ -36,6 +36,11 @@ const ledgerSearchPage = {
   meta: { page: 2, limit: 10, total: 11, pages: 2, totalAmount: 55_000 },
 };
 const service = {
+  getConfig: jest.fn(() => ({
+    enabled: true,
+    minAmount: 5_000,
+    studentEmailSupported: true,
+  })),
   create: jest.fn(() => receipt),
   getStatus: jest.fn(() => ({
     amount: 5_000,
@@ -157,6 +162,26 @@ it('exports typed OpenAPI responses for clients creating and reconciling donatio
       },
     },
   });
+  expect(components?.schemas?.CampaignDonationConfigDto).toMatchObject({
+    properties: { studentEmailSupported: { type: 'boolean' } },
+  });
+  expect(components?.schemas?.CreateCampaignDonationDto).toMatchObject({
+    properties: { studentEmail: { format: 'email', maxLength: 254 } },
+  });
+  expect(components?.schemas?.AdminCampaignDonationDto).toMatchObject({
+    properties: { studentEmail: { format: 'email', nullable: true } },
+  });
+  for (const schema of [
+    'CampaignDonationReceiptDto',
+    'CampaignDonationStatusDto',
+    'CampaignDonationLedgerRowDto',
+    'CampaignDonationLedgerSearchRowDto',
+  ]) {
+    expect(components?.schemas?.[schema]).toBeDefined();
+    expect(components?.schemas?.[schema]).not.toHaveProperty(
+      'properties.studentEmail',
+    );
+  }
   expect(confirm.security).toEqual([{ 'admin-jwt': [] }]);
   expect(status.security).toEqual([{ 'campaign-donation-receipt': [] }]);
   expect(components?.schemas?.CampaignDonationStatusDto).toMatchObject({
@@ -183,6 +208,63 @@ it('validates integer VND before creating a campaign receipt', async () => {
     .expect(201, receipt);
   expect(service.create).toHaveBeenCalledWith(key, {
     donorType: 'guest',
+    amount: 5_000,
+  });
+});
+
+it('accepts and trims optional student email for certificate delivery', async () => {
+  await http()
+    .get(`${publicPath}/config`)
+    .expect('Cache-Control', 'no-store')
+    .expect(200, {
+      enabled: true,
+      minAmount: 5_000,
+      studentEmailSupported: true,
+    });
+
+  const key = randomUUID();
+  await http()
+    .post(publicPath)
+    .set('Idempotency-Key', key)
+    .send({
+      donorType: 'student',
+      amount: 5_000,
+      studentEmail: '  sv.certificate@example.test  ',
+    })
+    .expect(201, receipt);
+  expect(service.create).toHaveBeenCalledWith(key, {
+    donorType: 'student',
+    amount: 5_000,
+    studentEmail: 'sv.certificate@example.test',
+  });
+});
+
+it('rejects invalid and oversized student email', async () => {
+  for (const studentEmail of [
+    'not-an-email',
+    '   ',
+    5000,
+    null,
+    'a'.repeat(255) + '@example.test',
+  ]) {
+    await http()
+      .post(publicPath)
+      .set('Idempotency-Key', randomUUID())
+      .send({ donorType: 'student', amount: 5_000, studentEmail })
+      .expect(400);
+  }
+  expect(service.create).not.toHaveBeenCalled();
+});
+
+it('allows older student clients to omit student email', async () => {
+  const key = randomUUID();
+  await http()
+    .post(publicPath)
+    .set('Idempotency-Key', key)
+    .send({ donorType: 'student', amount: 5_000 })
+    .expect(201, receipt);
+  expect(service.create).toHaveBeenCalledWith(key, {
+    donorType: 'student',
     amount: 5_000,
   });
 });

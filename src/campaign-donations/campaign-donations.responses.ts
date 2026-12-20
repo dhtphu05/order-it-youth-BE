@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
   CAMPAIGN_DONATION_STATUSES,
+  MAX_CAMPAIGN_STUDENT_EMAIL_LENGTH,
   MAX_CAMPAIGN_TRANSFER_CONTENT_LENGTH,
 } from './campaign-donations.dto';
 
@@ -10,6 +11,13 @@ export class CampaignDonationConfigDto {
 
   @ApiProperty({ example: 5000 })
   minAmount!: number;
+
+  @ApiProperty({
+    description:
+      'Whether this API can save student certificate email addresses',
+    example: true,
+  })
+  studentEmailSupported!: boolean;
 }
 
 export class CampaignDonationStatusDto {
@@ -80,6 +88,15 @@ export class AdminCampaignDonationDto extends OmitType(
 
   @ApiProperty({ type: String, nullable: true })
   studentClass!: string | null;
+
+  @ApiProperty({
+    type: String,
+    format: 'email',
+    maxLength: MAX_CAMPAIGN_STUDENT_EMAIL_LENGTH,
+    nullable: true,
+    description: 'Email for electronic certificate delivery to a student donor',
+  })
+  studentEmail!: string | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt!: string;

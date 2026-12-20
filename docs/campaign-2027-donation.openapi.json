@@ -364,11 +364,17 @@
           "minAmount": {
             "type": "number",
             "example": 5000
+          },
+          "studentEmailSupported": {
+            "type": "boolean",
+            "description": "Whether this API can save student certificate email addresses",
+            "example": true
           }
         },
         "required": [
           "enabled",
-          "minAmount"
+          "minAmount",
+          "studentEmailSupported"
         ]
       },
       "CampaignDonationLedgerRowDto": {
@@ -459,6 +465,12 @@
           "studentClass": {
             "type": "string",
             "maxLength": 60
+          },
+          "studentEmail": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254,
+            "description": "Email for electronic certificate delivery to a student donor"
           }
         },
         "required": [
@@ -610,6 +622,13 @@
             "type": "string",
             "nullable": true
           },
+          "studentEmail": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254,
+            "description": "Email for electronic certificate delivery to a student donor",
+            "nullable": true
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -634,6 +653,7 @@
           "fullName",
           "studentId",
           "studentClass",
+          "studentEmail",
           "createdAt",
           "confirmedAt",
           "bankTransactionRef"
