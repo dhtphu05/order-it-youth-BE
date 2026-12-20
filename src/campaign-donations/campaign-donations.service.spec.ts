@@ -1,7 +1,9 @@
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
+import { plainToInstance } from 'class-transformer';
 import { randomUUID } from 'node:crypto';
 import type { PrismaService } from '../prisma/prisma.service';
+import { CampaignDonationLedgerSearchDto } from './campaign-donations.dto';
 import { CampaignDonationsService } from './campaign-donations.service';
 
 const confirmedAt = new Date('2027-01-02T10:00:00Z');
@@ -563,6 +565,25 @@ describe('CampaignDonationsService', () => {
       data: [],
       meta: { page: 1, limit: 10, total: 0, pages: 0, totalAmount: 0 },
     });
+  });
+
+  it('uses the default public ledger page when pagination fields are null', async () => {
+    const { service, queryRaw } = setup();
+    queryRaw
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ total: 0n, totalAmount: 0n }]);
+    const input = plainToInstance(CampaignDonationLedgerSearchDto, {
+      search: 'Test Student',
+      page: null,
+      limit: null,
+    });
+
+    await expect(service.searchLedger(input)).resolves.toEqual({
+      data: [],
+      meta: { page: 1, limit: 10, total: 0, pages: 0, totalAmount: 0 },
+    });
+    const [strings, ...values] = queryRaw.mock.calls[0];
+    expect(Prisma.sql(strings, ...values).values.slice(-2)).toEqual([10, 0]);
   });
 
   it('returns an empty ledger with zero totals when nothing was confirmed', async () => {
