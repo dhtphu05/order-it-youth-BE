@@ -8,13 +8,15 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export const MIN_CAMPAIGN_DONATION = 5_000;
 export const MAX_CAMPAIGN_DONATION = 2_147_483_647;
+export const MAX_CAMPAIGN_TRANSFER_CONTENT_LENGTH = 95;
 const donorTypes = ['student', 'guest'] as const;
-const donationStatuses = ['PENDING', 'CONFIRMED'] as const;
+export const CAMPAIGN_DONATION_STATUSES = ['PENDING', 'CONFIRMED'] as const;
 
 export class CreateCampaignDonationDto {
   @ApiProperty({ enum: donorTypes })
@@ -70,10 +72,10 @@ export class CampaignDonationPaginationDto {
 }
 
 export class CampaignDonationsQueryDto extends CampaignDonationPaginationDto {
-  @ApiPropertyOptional({ enum: donationStatuses })
+  @ApiPropertyOptional({ enum: CAMPAIGN_DONATION_STATUSES })
   @IsOptional()
-  @IsIn(donationStatuses)
-  status?: (typeof donationStatuses)[number];
+  @IsIn(CAMPAIGN_DONATION_STATUSES)
+  status?: (typeof CAMPAIGN_DONATION_STATUSES)[number];
 
   @ApiPropertyOptional({ maxLength: 120 })
   @IsOptional()
@@ -83,23 +85,40 @@ export class CampaignDonationsQueryDto extends CampaignDonationPaginationDto {
   search?: string;
 }
 
+export const hasBankEvidence = ({
+  amount,
+  transferCode,
+  bankTransactionRef,
+}: ConfirmCampaignDonationDto) =>
+  amount !== undefined ||
+  transferCode !== undefined ||
+  bankTransactionRef !== undefined;
+
 export class ConfirmCampaignDonationDto {
-  @ApiProperty({
+  @ApiPropertyOptional({
     minimum: MIN_CAMPAIGN_DONATION,
     maximum: MAX_CAMPAIGN_DONATION,
   })
+  @ValidateIf(hasBankEvidence)
   @IsInt()
   @Min(MIN_CAMPAIGN_DONATION)
   @Max(MAX_CAMPAIGN_DONATION)
-  amount!: number;
+  amount?: number;
 
-  @ApiProperty({ example: 'XTN27A1B2C3D4E5F67890' })
+  @ApiPropertyOptional({
+    description:
+      'Exact memo from the bank statement, matched to transferContent when present or transferCode otherwise',
+    example: '123456789_27T1_NguyenVanAn_UngHoXTN2027',
+    maxLength: MAX_CAMPAIGN_TRANSFER_CONTENT_LENGTH,
+  })
+  @ValidateIf(hasBankEvidence)
   @IsString()
-  @MaxLength(64)
-  transferCode!: string;
+  @MaxLength(MAX_CAMPAIGN_TRANSFER_CONTENT_LENGTH)
+  transferCode?: string;
 
-  @ApiProperty({ maxLength: 120 })
+  @ApiPropertyOptional({ maxLength: 120 })
+  @ValidateIf(hasBankEvidence)
   @IsString()
   @MaxLength(120)
-  bankTransactionRef!: string;
+  bankTransactionRef?: string;
 }

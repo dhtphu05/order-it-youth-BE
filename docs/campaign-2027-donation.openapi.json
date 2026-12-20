@@ -1,0 +1,666 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/api/campaigns/2027/donations/config": {
+      "get": {
+        "operationId": "CampaignDonationsController_getConfig",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignDonationConfigDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Check whether the 2027 campaign accepts donations",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
+    "/api/campaigns/2027/donations/ledger": {
+      "get": {
+        "description": "Defaults to page 1 with 10 donations per page.",
+        "operationId": "CampaignDonationsController_getLedger",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignDonationLedgerDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List confirmed 2027 donations anonymously",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
+    "/api/campaigns/2027/donations": {
+      "post": {
+        "operationId": "CampaignDonationsController_create",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "UUID v4 kept for retries of this request",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCampaignDonationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignDonationReceiptDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Create a pending 2027 donation and generate VietQR details",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
+    "/api/campaigns/2027/donations/{id}": {
+      "get": {
+        "operationId": "CampaignDonationsController_getStatus",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignDonationStatusDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "campaign-donation-receipt": []
+          }
+        ],
+        "summary": "Read the payment status using the private receipt token",
+        "tags": [
+          "Campaign 2027 – Donations"
+        ]
+      }
+    },
+    "/api/admin/campaigns/2027/donations": {
+      "get": {
+        "operationId": "AdminCampaignDonationsController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "CONFIRMED"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 120,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCampaignDonationListDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "List 2027 donations for reconciliation",
+        "tags": [
+          "Admin – Campaign 2027 Donations"
+        ]
+      }
+    },
+    "/api/admin/campaigns/2027/donations/{id}/confirm": {
+      "post": {
+        "description": "Use an empty body for manual confirmation or send all three bank statement fields for an exact match.",
+        "operationId": "AdminCampaignDonationsController_confirm",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmCampaignDonationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCampaignDonationDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Confirm a transfer verified by a campaign administrator",
+        "tags": [
+          "Admin – Campaign 2027 Donations"
+        ]
+      }
+    },
+    "/api/admin/campaigns/2027/donations/{id}": {
+      "delete": {
+        "operationId": "AdminCampaignDonationsController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Remove a donation from the campaign and public ledger",
+        "tags": [
+          "Admin – Campaign 2027 Donations"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "Xuân Tình Nguyện 2027 – Donation API",
+    "description": "Replace the base origin with the Order IT Youth backend being integrated. Only ADMIN can confirm a transfer after reconciliation.",
+    "version": "1.0.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "admin-jwt": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http"
+      },
+      "campaign-donation-receipt": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http",
+        "description": "Private campaign donation receipt token"
+      }
+    },
+    "schemas": {
+      "CampaignDonationConfigDto": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "minAmount": {
+            "type": "number",
+            "example": 5000
+          }
+        },
+        "required": [
+          "enabled",
+          "minAmount"
+        ]
+      },
+      "CampaignDonationLedgerRowDto": {
+        "type": "object",
+        "properties": {
+          "confirmedDate": {
+            "type": "string",
+            "format": "date",
+            "description": "Vietnam-local confirmation date"
+          },
+          "amount": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "confirmedDate",
+          "amount"
+        ]
+      },
+      "CampaignDonationLedgerMetaDto": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "pages": {
+            "type": "integer"
+          },
+          "totalAmount": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "limit",
+          "total",
+          "pages",
+          "totalAmount"
+        ]
+      },
+      "CampaignDonationLedgerDto": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampaignDonationLedgerRowDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/CampaignDonationLedgerMetaDto"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
+      },
+      "CreateCampaignDonationDto": {
+        "type": "object",
+        "properties": {
+          "donorType": {
+            "type": "string",
+            "enum": [
+              "student",
+              "guest"
+            ]
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 5000,
+            "maximum": 2147483647
+          },
+          "fullName": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "studentId": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "studentClass": {
+            "type": "string",
+            "maxLength": 60
+          }
+        },
+        "required": [
+          "donorType",
+          "amount"
+        ]
+      },
+      "CampaignDonationReceiverDto": {
+        "type": "object",
+        "properties": {
+          "bankName": {
+            "type": "string"
+          },
+          "accountNumber": {
+            "type": "string"
+          },
+          "accountName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bankName",
+          "accountNumber",
+          "accountName"
+        ]
+      },
+      "CampaignDonationReceiptDto": {
+        "type": "object",
+        "properties": {
+          "transferCode": {
+            "type": "string",
+            "description": "Unique internal donation reference"
+          },
+          "transferContent": {
+            "type": "string",
+            "description": "Exact bank memo for a new student receipt. Otherwise use transferCode.",
+            "maxLength": 95
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in VND"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "CONFIRMED"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "qrUrl": {
+            "type": "string",
+            "description": "HTTPS image URL or base64 PNG data URL"
+          },
+          "recipient": {
+            "$ref": "#/components/schemas/CampaignDonationReceiverDto"
+          },
+          "statusToken": {
+            "type": "string",
+            "description": "Private bearer token for this receipt only"
+          }
+        },
+        "required": [
+          "transferCode",
+          "amount",
+          "status",
+          "id",
+          "qrUrl",
+          "recipient",
+          "statusToken"
+        ]
+      },
+      "CampaignDonationStatusDto": {
+        "type": "object",
+        "properties": {
+          "transferCode": {
+            "type": "string",
+            "description": "Unique internal donation reference"
+          },
+          "transferContent": {
+            "type": "string",
+            "description": "Exact bank memo for a new student receipt. Otherwise use transferCode.",
+            "maxLength": 95
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in VND"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "CONFIRMED"
+            ]
+          }
+        },
+        "required": [
+          "transferCode",
+          "amount",
+          "status"
+        ]
+      },
+      "AdminCampaignDonationDto": {
+        "type": "object",
+        "properties": {
+          "transferCode": {
+            "type": "string",
+            "description": "Unique internal donation reference"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in VND"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "CONFIRMED"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "transferContent": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 95
+          },
+          "donorType": {
+            "type": "string",
+            "enum": [
+              "student",
+              "guest"
+            ]
+          },
+          "fullName": {
+            "type": "string",
+            "nullable": true
+          },
+          "studentId": {
+            "type": "string",
+            "nullable": true
+          },
+          "studentClass": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "confirmedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "bankTransactionRef": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "transferCode",
+          "amount",
+          "status",
+          "id",
+          "transferContent",
+          "donorType",
+          "fullName",
+          "studentId",
+          "studentClass",
+          "createdAt",
+          "confirmedAt",
+          "bankTransactionRef"
+        ]
+      },
+      "CampaignDonationPageMetaDto": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "pages": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "limit",
+          "total",
+          "pages"
+        ]
+      },
+      "AdminCampaignDonationListDto": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminCampaignDonationDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/CampaignDonationPageMetaDto"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
+      },
+      "ConfirmCampaignDonationDto": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 5000,
+            "maximum": 2147483647
+          },
+          "transferCode": {
+            "type": "string",
+            "description": "Exact memo from the bank statement, matched to transferContent when present or transferCode otherwise",
+            "example": "123456789_27T1_NguyenVanAn_UngHoXTN2027",
+            "maxLength": 95
+          },
+          "bankTransactionRef": {
+            "type": "string",
+            "maxLength": 120
+          }
+        }
+      }
+    }
+  }
+}

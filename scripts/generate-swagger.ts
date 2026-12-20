@@ -35,6 +35,14 @@ async function bootstrap() {
       },
       'admin-jwt',
     )
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        description: 'Private campaign donation receipt token',
+      },
+      'campaign-donation-receipt',
+    )
     .build();
 
   const document = SwaggerModule.createDocument(app, config);

@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
@@ -33,6 +34,7 @@ const service = {
   list: jest.fn(() => ({ data: [] })),
   getLedger: jest.fn(() => ledgerPage),
   confirm: jest.fn(() => ({ status: 'CONFIRMED' })),
+  remove: jest.fn(),
 };
 
 let app: INestApplication;
@@ -89,6 +91,48 @@ afterAll(async () => {
 
 afterEach(() => jest.clearAllMocks());
 
+it('exports typed OpenAPI responses for clients creating and reconciling donations', () => {
+  const config = new DocumentBuilder()
+    .addBearerAuth({ type: 'http', scheme: 'bearer' }, 'admin-jwt')
+    .addBearerAuth(
+      { type: 'http', scheme: 'bearer' },
+      'campaign-donation-receipt',
+    )
+    .build();
+  const { paths, components } = SwaggerModule.createDocument(app, config);
+  const create = paths[publicPath].post!;
+  const status = paths[`${publicPath}/{id}`].get!;
+  const confirm = paths[`${adminPath}/{id}/confirm`].post!;
+
+  expect(create.responses['201']).toMatchObject({
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/CampaignDonationReceiptDto' },
+      },
+    },
+  });
+  expect(status.responses['200']).toMatchObject({
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/CampaignDonationStatusDto' },
+      },
+    },
+  });
+  expect(confirm.responses['200']).toMatchObject({
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/AdminCampaignDonationDto' },
+      },
+    },
+  });
+  expect(confirm.security).toEqual([{ 'admin-jwt': [] }]);
+  expect(status.security).toEqual([{ 'campaign-donation-receipt': [] }]);
+  expect(components?.schemas?.CampaignDonationStatusDto).toMatchObject({
+    required: ['transferCode', 'amount', 'status'],
+    properties: { transferContent: { type: 'string', maxLength: 95 } },
+  });
+});
+
 it('validates integer VND before creating a campaign receipt', async () => {
   for (const amount of [4_999, 5_000.1, '5000', 2_147_483_648]) {
     await http()
@@ -144,6 +188,7 @@ it('blocks unauthenticated and non-admin reconciliation', async () => {
   const confirmPath = `${adminPath}/${donationId}/confirm`;
   await http().get(adminPath).expect(401);
   await http().post(confirmPath).expect(401);
+  await http().delete(`${adminPath}/${donationId}`).expect(401);
   await http()
     .get(adminPath)
     .set('Authorization', authorize('STAFF'))
@@ -152,8 +197,45 @@ it('blocks unauthenticated and non-admin reconciliation', async () => {
     .post(confirmPath)
     .set('Authorization', authorize('STAFF'))
     .expect(403);
+  await http()
+    .delete(`${adminPath}/${donationId}`)
+    .set('Authorization', authorize('STAFF'))
+    .expect(403);
   expect(service.list).not.toHaveBeenCalled();
   expect(service.confirm).not.toHaveBeenCalled();
+  expect(service.remove).not.toHaveBeenCalled();
+});
+
+it('accepts an admin confirmation without a bank statement body', async () => {
+  await http()
+    .post(`${adminPath}/${donationId}/confirm`)
+    .set('Authorization', authorize('ADMIN'))
+    .expect(200, { status: 'CONFIRMED' });
+  expect(service.confirm).toHaveBeenCalledWith(donationId, {}, actor);
+});
+
+it('rejects an unknown-only body instead of treating it as a manual confirmation', async () => {
+  await http()
+    .post(`${adminPath}/${donationId}/confirm`)
+    .set('Authorization', authorize('ADMIN'))
+    .send({ amountVnd: 5000, bankReference: 'SAMPLE' })
+    .expect(400);
+  expect(service.confirm).not.toHaveBeenCalled();
+});
+
+it('rejects partial bank evidence and removes by authenticated admin', async () => {
+  await http()
+    .post(`${adminPath}/${donationId}/confirm`)
+    .set('Authorization', authorize('ADMIN'))
+    .send({ bankTransactionRef: 'SAMPLE' })
+    .expect(400);
+  expect(service.confirm).not.toHaveBeenCalled();
+  await http()
+    .delete(`${adminPath}/${donationId}`)
+    .set('Authorization', authorize('ADMIN'))
+    .expect('Cache-Control', 'no-store')
+    .expect(204);
+  expect(service.remove).toHaveBeenCalledWith(donationId, actor);
 });
 
 it('forwards reconciled amounts and the authenticated admin instead of caller-supplied identity', async () => {

@@ -22,6 +22,7 @@ const donor = {
   studentId: 'S01234567',
   studentClass: 'TEST 101',
 };
+const studentMemo = 'S01234567_TEST101_TestStudent_UngHoXTN2027';
 
 const duplicate = () =>
   new Prisma.PrismaClientKnownRequestError('Duplicate', {
@@ -39,7 +40,9 @@ function setup(overrides: Partial<typeof bankDetails> = {}) {
           : Array.from(rows.values()).find(
               (record) => record.idempotencyHash === where.idempotencyHash,
             );
-        if (!row || !select) return Promise.resolve(row ?? null);
+        if (!row || (where.deletedAt === null && row.deletedAt !== null))
+          return Promise.resolve(null);
+        if (!select) return Promise.resolve(row);
         return Promise.resolve(
           Object.fromEntries(Object.keys(select).map((key) => [key, row[key]])),
         );
@@ -58,6 +61,7 @@ function setup(overrides: Partial<typeof bankDetails> = {}) {
           status: 'PENDING',
           confirmedAt: null,
           bankTransactionRef: null,
+          deletedAt: null,
           ...data,
           id: randomUUID(),
         };
@@ -70,13 +74,18 @@ function setup(overrides: Partial<typeof bankDetails> = {}) {
         where,
         data,
       }: {
-        where: { id: string; status: string };
+        where: { id: string; status?: string; deletedAt?: null };
         data: Prisma.CampaignDonationUncheckedUpdateManyInput;
       }) => {
         const oldRecord = rows.get(where.id);
-        if (!oldRecord || oldRecord.status !== where.status)
+        if (
+          !oldRecord ||
+          (where.status && oldRecord.status !== where.status) ||
+          (where.deletedAt === null && oldRecord.deletedAt !== null)
+        )
           return Promise.resolve({ count: 0 });
         if (
+          typeof data.bankTransactionRef === 'string' &&
           Array.from(rows.values()).some(
             (record) => record.bankTransactionRef === data.bankTransactionRef,
           )
@@ -87,21 +96,32 @@ function setup(overrides: Partial<typeof bankDetails> = {}) {
         return Promise.resolve({ count: 1 });
       },
     ),
-    count: jest.fn(() => Promise.resolve(rows.size)),
+    count: jest.fn(({ where }: Prisma.CampaignDonationCountArgs) =>
+      Promise.resolve(
+        Array.from(rows.values()).filter(
+          (row) => where?.deletedAt !== null || row.deletedAt === null,
+        ).length,
+      ),
+    ),
     aggregate: jest.fn<
       Promise<{ _count: { _all: number }; _sum: { amount: number | null } }>,
       [Prisma.CampaignDonationAggregateArgs]
     >(() => Promise.resolve({ _count: { _all: 0 }, _sum: { amount: null } })),
-    findMany: jest.fn(({ select }: Prisma.CampaignDonationFindManyArgs) =>
-      Promise.resolve(
-        Array.from(rows.values(), (row) =>
-          select
-            ? Object.fromEntries(
-                Object.keys(select).map((key) => [key, row[key]]),
-              )
-            : row,
+    findMany: jest.fn(
+      ({ where, select }: Prisma.CampaignDonationFindManyArgs) =>
+        Promise.resolve(
+          Array.from(rows.values())
+            .filter(
+              (row) => where?.deletedAt !== null || row.deletedAt === null,
+            )
+            .map((row) =>
+              select
+                ? Object.fromEntries(
+                    Object.keys(select).map((key) => [key, row[key]]),
+                  )
+                : row,
+            ),
         ),
-      ),
     ),
   };
   const transaction = jest.fn((queries: Promise<unknown>[]) =>
@@ -141,12 +161,13 @@ describe('CampaignDonationsService', () => {
     },
   );
 
-  it('issues a private pending receipt and a memo without student information', async () => {
+  it('issues the student statement memo and renders a private QR locally', async () => {
     const { service, rows } = setup();
     const receipt = await service.create(randomUUID(), donor);
     expect(receipt).toMatchObject({
       status: 'PENDING',
       amount: donor.amount,
+      transferContent: studentMemo,
       recipient: {
         bankName: 'Test bank',
         accountNumber: '0123456789',
@@ -163,16 +184,18 @@ describe('CampaignDonationsService', () => {
       'status',
       'statusToken',
       'transferCode',
+      'transferContent',
     ]);
-    const qr = new URL(receipt.qrUrl);
-    expect(qr.hostname).toBe('img.vietqr.io');
-    expect(qr.searchParams.get('addInfo')).toBe(receipt.transferCode);
-    expect(qr.searchParams.get('amount')).toBe(String(donor.amount));
-    expect(rows.get(receipt.id)?.studentId).toBe(donor.studentId);
+    expect(receipt.qrUrl).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
+    expect(rows.get(receipt.id)).toMatchObject({
+      studentId: donor.studentId,
+      transferContent: studentMemo,
+    });
     await expect(
       service.getStatus(receipt.id, `Bearer ${receipt.statusToken}`),
     ).resolves.toStrictEqual({
       transferCode: receipt.transferCode,
+      transferContent: studentMemo,
       amount: donor.amount,
       status: 'PENDING',
     });
@@ -182,6 +205,51 @@ describe('CampaignDonationsService', () => {
     await expect(
       service.getStatus(randomUUID(), `Bearer ${receipt.statusToken}`),
     ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('uses the original memo for an issued receipt from before the format change', async () => {
+    const { service, rows } = setup();
+    const key = randomUUID();
+    const { id, transferCode } = await service.create(key, donor);
+    rows.set(id, { ...rows.get(id), transferContent: null });
+
+    const replay = await service.create(key, donor);
+    const qr = new URL(replay.qrUrl);
+    expect(replay).not.toHaveProperty('transferContent');
+    expect(qr.hostname).toBe('img.vietqr.io');
+    expect(qr.searchParams.get('addInfo')).toBe(transferCode);
+    await expect(
+      service.confirm(id, confirm(transferCode), actor),
+    ).resolves.toMatchObject({
+      status: 'CONFIRMED',
+    });
+  });
+
+  it('keeps student accents and formatting in the donor record and uses ASCII in the memo', async () => {
+    const { service, rows } = setup();
+    const fullName = 'Đỗ Nguyễn Văn An';
+    const studentClass = '27 T-1';
+    const receipt = await service.create(randomUUID(), {
+      ...donor,
+      fullName,
+      studentClass,
+    });
+    expect(receipt).toHaveProperty(
+      'transferContent',
+      'S01234567_27T1_DoNguyenVanAn_UngHoXTN2027',
+    );
+    expect(rows.get(receipt.id)).toMatchObject({ fullName, studentClass });
+  });
+
+  it('rejects a memo beyond the QR capacity before creating a record', async () => {
+    const { service, db } = setup();
+    await expect(
+      service.create(randomUUID(), { ...donor, fullName: 'A'.repeat(95) }),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: 'CAMPAIGN_2027_TRANSFER_CONTENT_INVALID' },
+    });
+    expect(db.create).not.toHaveBeenCalled();
   });
 
   it('deduplicates concurrent retries, rejecting a key reused with changed details', async () => {
@@ -219,12 +287,21 @@ describe('CampaignDonationsService', () => {
       studentId: null,
       studentClass: null,
     });
+    expect(guest).not.toHaveProperty('transferContent');
+    expect(new URL(guest.qrUrl).searchParams.get('addInfo')).toBe(
+      guest.transferCode,
+    );
   });
 
   it('atomically records exact confirmation once, including the admin and time', async () => {
     const { service, db, rows } = setup();
     const receipt = await service.create(randomUUID(), donor);
-    const input = confirm(receipt.transferCode);
+    const input = confirm(studentMemo);
+    await expect(
+      service.confirm(receipt.id, confirm(receipt.transferCode), actor),
+    ).rejects.toMatchObject({
+      status: 409,
+    });
     db.updateMany.mockImplementationOnce(({ where, data }) => {
       rows.set(where.id, { ...rows.get(where.id), ...data, confirmedAt });
       return Promise.resolve({ count: 1 });
@@ -253,24 +330,77 @@ describe('CampaignDonationsService', () => {
     ).resolves.toMatchObject({ status: 'CONFIRMED' });
   });
 
+  it('records a manual confirmation once without inventing a bank reference', async () => {
+    const { service, rows, db } = setup();
+    const receipt = await service.create(randomUUID(), {
+      donorType: 'guest',
+      amount: 5000,
+    });
+    const result = await service.confirm(receipt.id, {}, actor);
+    expect(result).toMatchObject({
+      status: 'CONFIRMED',
+      bankTransactionRef: null,
+    });
+    expect(rows.get(receipt.id)).toMatchObject({
+      confirmedBy: actor,
+      confirmedAt: expect.any(Date),
+    });
+    await expect(service.confirm(receipt.id, {}, actor)).resolves.toEqual(
+      result,
+    );
+    expect(db.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('soft-deletes confirmed donations, retains their audit and blocks replay', async () => {
+    const { service, rows } = setup();
+    const key = randomUUID();
+    const input = { donorType: 'guest' as const, amount: 50_000 };
+    const receipt = await service.create(key, input);
+    await service.confirm(receipt.id, confirm(receipt.transferCode), actor);
+    await service.remove(receipt.id, actor);
+    const deleted = rows.get(receipt.id);
+    expect(deleted).toMatchObject({
+      status: 'CONFIRMED',
+      bankTransactionRef: 'REF-100',
+      deletedAt: expect.any(Date),
+      deletedBy: actor,
+    });
+    await service.remove(receipt.id, actor);
+    expect(rows.get(receipt.id)).toEqual(deleted);
+    await expect(service.list({})).resolves.toMatchObject({
+      data: [],
+      meta: { total: 0 },
+    });
+    await expect(
+      service.getStatus(receipt.id, `Bearer ${receipt.statusToken}`),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(service.confirm(receipt.id, {}, actor)).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(service.create(key, input)).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'CAMPAIGN_2027_DONATION_REMOVED' },
+    });
+    const next = await service.create(randomUUID(), input);
+    await expect(
+      service.confirm(next.id, confirm(next.transferCode), actor),
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
   it('rejects incorrect evidence and prevents the same bank transaction confirming two receipts', async () => {
     const { service, db } = setup();
     const a = await service.create(randomUUID(), donor);
     const b = await service.create(randomUUID(), donor);
     await expect(
-      service.confirm(
-        a.id,
-        { ...confirm(a.transferCode), amount: 51_000 },
-        actor,
-      ),
+      service.confirm(a.id, { ...confirm(studentMemo), amount: 51_000 }, actor),
     ).rejects.toMatchObject({ status: 409 });
     await expect(
       service.confirm(a.id, confirm(b.transferCode), actor),
     ).rejects.toMatchObject({ status: 409 });
     expect(db.updateMany).not.toHaveBeenCalled();
-    await service.confirm(a.id, confirm(a.transferCode, 'ref-100'), actor);
+    await service.confirm(a.id, confirm(studentMemo, 'ref-100'), actor);
     await expect(
-      service.confirm(b.id, confirm(b.transferCode, 'REF-100'), actor),
+      service.confirm(b.id, confirm(studentMemo, 'REF-100'), actor),
     ).rejects.toMatchObject({ status: 409 });
     await expect(
       service.getStatus(b.id, `Bearer ${b.statusToken}`),
@@ -294,8 +424,23 @@ describe('CampaignDonationsService', () => {
     expect(request.where?.OR).toContainEqual({
       studentId: { contains: 'S0123', mode: 'insensitive' },
     });
+    expect(request.where?.OR).toContainEqual({
+      transferContent: { contains: 'S0123', mode: 'insensitive' },
+    });
     expect(request.skip).toBe(1);
     expect(request.take).toBe(1);
+  });
+
+  it('searches for names with accents or by the unaccented student memo', async () => {
+    const { service, db } = setup();
+    await service.list({ search: '  Đỗ Nguyễn Văn An  ' });
+    const [request] = db.findMany.mock.calls[0];
+    expect(request.where?.OR).toEqual(
+      expect.arrayContaining([
+        { fullName: { contains: 'Đỗ Nguyễn Văn An', mode: 'insensitive' } },
+        { transferContent: { contains: 'DoNguyenVanAn', mode: 'insensitive' } },
+      ]),
+    );
   });
 
   it('returns only a Vietnam-local date and amount for confirmed ledger rows', async () => {
@@ -322,7 +467,11 @@ describe('CampaignDonationsService', () => {
       data: [{ confirmedDate: '2027-01-02', amount: 50_000 }],
       meta: { page: 2, limit: 1, total: 3, pages: 3, totalAmount: 130_000 },
     });
-    const where = { status: 'CONFIRMED', confirmedAt: { not: null } };
+    const where = {
+      status: 'CONFIRMED',
+      confirmedAt: { not: null },
+      deletedAt: null,
+    };
     expect(db.findMany).toHaveBeenCalledWith({
       where,
       skip: 1,

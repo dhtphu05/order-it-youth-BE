@@ -1,0 +1,128 @@
+# Tích hợp API ủng hộ Xuân Tình Nguyện 2027
+
+Website tiếp nhận ủng hộ tạo khoản chờ thanh toán, hiển thị VietQR và tra cứu trạng thái bằng mã riêng của biên nhận. Ban tổ chức xác nhận sau khi đối chiếu giao dịch trên sao kê.
+
+## Địa chỉ và quyền truy cập
+
+Dùng địa chỉ backend của môi trường cần tích hợp. Các ví dụ dùng `https://api.example.com`. Có thể nhập [OpenAPI riêng của Ủng hộ 2027](./campaign-2027-donation.openapi.json) vào công cụ tạo API client. Swagger UI ở `/docs` và OpenAPI toàn bộ backend ở `/docs-json`.
+
+| Phương thức và đường dẫn                                | Quyền truy cập                                      | Kết quả                                                                     |
+| ------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------- |
+| `GET /api/campaigns/2027/donations/config`              | Công khai                                           | `enabled` và `minAmount` tính theo VND                                      |
+| `POST /api/campaigns/2027/donations`                    | Công khai, cần `Idempotency-Key`                    | Biên nhận có QR và mã tra cứu riêng                                         |
+| `GET /api/campaigns/2027/donations/{id}`                | `Authorization: Bearer <statusToken>` của biên nhận | Số tiền, mã ủng hộ và trạng thái                                            |
+| `GET /api/campaigns/2027/donations/ledger`              | Công khai                                           | Sổ khoản đã xác nhận, mỗi dòng chỉ có ngày theo múi giờ Việt Nam và số tiền |
+| `GET /api/admin/campaigns/2027/donations`               | JWT của tài khoản `ADMIN`                           | Danh sách đối soát, hỗ trợ `page`, `limit`, `status` và `search`            |
+| `POST /api/admin/campaigns/2027/donations/{id}/confirm` | JWT của tài khoản `ADMIN`                           | Khoản đã xác nhận cùng thời điểm và mã giao dịch ngân hàng nếu có           |
+| `DELETE /api/admin/campaigns/2027/donations/{id}`       | JWT của tài khoản `ADMIN`                           | Xóa mềm khoản ủng hộ, trả `204 No Content`                                  |
+
+## Tạo khoản ủng hộ và hiển thị VietQR
+
+Đọc `config` trước khi mở form. Số tiền là số nguyên theo VND, từ `minAmount` đến `2147483647`. Với `donorType: "student"`, gửi họ tên, mã số sinh viên và lớp. Với `donorType: "guest"`, họ tên là tùy chọn.
+
+Tạo UUID v4 cho mỗi lần gửi khoản ủng hộ mới. Nếu phải gửi lại cùng khoản do mất kết nối hoặc lỗi tạm thời, dùng lại khóa và dữ liệu cũ để API trả về cùng biên nhận. Khi người dùng đổi thông tin và gửi khoản mới, tạo UUID mới.
+
+```http
+POST /api/campaigns/2027/donations
+Host: api.example.com
+Content-Type: application/json
+Idempotency-Key: f25ae72b-dc9d-4c59-b68b-dc467ad1eb19
+
+{
+  "donorType": "student",
+  "amount": 50000,
+  "fullName": "Nguyễn Văn An",
+  "studentId": "123456789",
+  "studentClass": "27T1"
+}
+```
+
+Phản hồi `201 Created` với dữ liệu minh họa.
+
+```json
+{
+  "id": "e8fa846b-c81c-402e-8e6c-dfdfbb41f711",
+  "transferCode": "XTN27A1B2C3D4E5F67890",
+  "transferContent": "123456789_27T1_NguyenVanAn_UngHoXTN2027",
+  "amount": 50000,
+  "status": "PENDING",
+  "qrUrl": "data:image/png;base64,<du-lieu-anh>",
+  "recipient": {
+    "bankName": "Ngân hàng mẫu",
+    "accountNumber": "0000000000",
+    "accountName": "TAI KHOAN MAU"
+  },
+  "statusToken": "<ma-tra-cuu-rieng>"
+}
+```
+
+Hiển thị ảnh từ `qrUrl` và nội dung để người dùng sao chép bằng `transferContent ?? transferCode`. Với biên nhận sinh viên mới, backend bỏ dấu và loại ký tự ngoài chữ, số trong phần họ tên và lớp để tạo nội dung theo mẫu `MSSV_Lop_HoTen_UngHoXTN2027`. Khách và biên nhận cũ dùng `transferCode` làm nội dung chuyển khoản. Nếu website có CSP, `img-src` cần cho phép `data:` cho ảnh sinh tại backend và `https://img.vietqr.io` cho URL ảnh của khách hoặc biên nhận cũ.
+
+Trạng thái `PENDING` nghĩa là biên nhận đã được tạo và đang chờ đối soát. Người ủng hộ dùng QR hoặc thông tin người nhận để tự chuyển khoản.
+
+## Tra cứu trạng thái
+
+Giữ cặp `id` và `statusToken` trong phiên riêng của người ủng hộ. Gửi mã bằng header `Authorization` và loại mã khỏi URL, nhật ký và công cụ phân tích.
+
+```http
+GET /api/campaigns/2027/donations/e8fa846b-c81c-402e-8e6c-dfdfbb41f711
+Host: api.example.com
+Authorization: Bearer <statusToken>
+```
+
+Phản hồi `200 OK` trả `amount`, `transferCode`, `transferContent` nếu có và `status` là `PENDING` hoặc `CONFIRMED`. Khoản đã xóa trả `404`.
+
+## Tìm kiếm và xác nhận từ trang quản trị
+
+Dùng `search` với họ tên, mã số sinh viên, mã ủng hộ hoặc nội dung chuyển khoản. API tìm theo phần chuỗi và bỏ qua khác biệt chữ hoa, chữ thường. Với biên nhận sinh viên có `transferContent`, API cũng tìm theo tên đã bỏ dấu, khoảng trắng và ký tự ngoài chữ, số trong nội dung chuyển khoản. Ví dụ `Nguyễn Văn An` có thể tìm thấy nội dung chứa `NguyenVanAn`. Có thể kết hợp với `status=PENDING` hoặc `status=CONFIRMED`.
+
+Ban tổ chức kiểm tra sao kê trước khi xác nhận. Nếu nhiều biên nhận có cùng nội dung và số tiền, đối chiếu thêm biên nhận của người ủng hộ và thời điểm giao dịch để chọn bản ghi. Tích hợp nút xác nhận trên hệ thống quản trị hoặc backend có kiểm tra quyền `ADMIN`. Giữ JWT quản trị và thông tin đăng nhập ngoài mã frontend công khai.
+
+Để ghi nhận xác nhận thủ công, gửi `POST /api/admin/campaigns/2027/donations/{id}/confirm` với header `Authorization: Bearer <ADMIN_JWT>` và bỏ body hoặc gửi `{}`. Khi xác nhận lần đầu theo cách này, API lưu người và thời điểm xác nhận, còn `bankTransactionRef` là `null`.
+
+Để API kiểm tra thông tin sao kê, gửi đủ `amount`, `transferCode` và `bankTransactionRef`. Trường `transferCode` trong body nhận **nội dung thực tế trên sao kê**, phải khớp `transferContent ?? transferCode` của biên nhận. Số tiền phải khớp với khoản đã tạo.
+
+```http
+POST /api/admin/campaigns/2027/donations/e8fa846b-c81c-402e-8e6c-dfdfbb41f711/confirm
+Host: api.example.com
+Authorization: Bearer <ADMIN_JWT>
+Content-Type: application/json
+
+{
+  "amount": 50000,
+  "transferCode": "123456789_27T1_NguyenVanAn_UngHoXTN2027",
+  "bankTransactionRef": "FT20270113-0001"
+}
+```
+
+Phản hồi `200 OK` trả khoản ủng hộ với `status: "CONFIRMED"`, `confirmedAt` và `bankTransactionRef`. Gửi lại xác nhận thủ công hoặc gửi lại cùng bằng chứng trên cùng biên nhận sẽ trả bản ghi đã xác nhận. Gửi mã giao dịch khác sau khi xác nhận, kể cả khi lần đầu xác nhận thủ công, trả `409`. Mỗi mã giao dịch ngân hàng chỉ xác nhận được một khoản.
+
+## Xóa khoản ủng hộ từ trang quản trị
+
+```http
+DELETE /api/admin/campaigns/2027/donations/e8fa846b-c81c-402e-8e6c-dfdfbb41f711
+Host: api.example.com
+Authorization: Bearer <ADMIN_JWT>
+```
+
+Xóa mềm áp dụng cho khoản `PENDING` và `CONFIRMED`. Phản hồi `204 No Content` có body rỗng, kể cả khi gửi lại yêu cầu với khoản đã xóa. ID của khoản chưa từng tồn tại trả `404`.
+
+Sau khi xóa, khoản ủng hộ được loại khỏi danh sách quản trị, sổ công khai và số liệu tổng hợp của sổ. Hệ thống lưu bản ghi cùng người và thời điểm xóa để phục vụ đối soát. Mã giao dịch đã gắn và `Idempotency-Key` của khoản vẫn được giữ. Nếu gửi lại khóa tạo của khoản đã xóa khi chiến dịch đang mở, API trả `409` với mã `CAMPAIGN_2027_DONATION_REMOVED`.
+
+## Mã phản hồi lỗi
+
+| HTTP          | Xử lý                                                                                                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`         | Kiểm tra UUID, dữ liệu form hoặc bộ ba trường sao kê. Nếu mã lỗi là `CAMPAIGN_2027_TRANSFER_CONTENT_INVALID`, sửa phần họ tên hoặc lớp để nội dung hợp lệ và dài tối đa 95 ký tự. |
+| `401` / `403` | Kiểm tra phiên đăng nhập và quyền `ADMIN` khi gọi API quản trị.                                                                                                                   |
+| `404`         | Kiểm tra ID biên nhận, tình trạng xóa và mã tra cứu khi dùng API riêng của người ủng hộ.                                                                                          |
+| `409`         | Kiểm tra dữ liệu gắn với khóa gửi, số tiền, nội dung sao kê hoặc mã giao dịch đã dùng. Với khóa tạo của khoản đã xóa, dùng khóa mới nếu người ủng hộ gửi một khoản mới.           |
+| `429`         | Chờ theo header `Retry-After` rồi gọi lại.                                                                                                                                        |
+| `503`         | Kiểm tra `config` hoặc thử lại sau với cùng khóa gửi.                                                                                                                             |
+
+## Cấu hình website tích hợp
+
+1. Áp dụng các migration theo thứ tự trước khi chạy API mới, bao gồm lưu nội dung chuyển khoản và bổ sung thao tác quản trị. [Lưu nội dung chuyển khoản](../prisma/migrations/20261207120000_campaign_2027_transfer_content/migration.sql) · [Thao tác quản trị](../prisma/migrations/20261220160000_campaign_2027_admin_actions/migration.sql)
+2. Cấu hình các biến `CAMPAIGN_2027_VIETQR_BANK_CODE`, `CAMPAIGN_2027_VIETQR_BANK_NAME`, `CAMPAIGN_2027_VIETQR_ACCOUNT_NO`, `CAMPAIGN_2027_VIETQR_ACCOUNT_NAME` và `CAMPAIGN_2027_STATUS_SECRET` trên backend. Giữ secret tra cứu nhất quán giữa các bản triển khai để biên nhận đã phát hành vẫn tra cứu được.
+3. Nếu trình duyệt gọi API trực tiếp, thêm origin đầy đủ của website vào `CORS_ORIGINS`. Biến này thay danh sách mặc định khi có giá trị, vì vậy đưa cả các origin đang sử dụng vào danh sách, phân cách bằng dấu phẩy. Ví dụ `CORS_ORIGINS=https://ung-ho.example.com,https://admin.example.com`.
+4. Triển khai API và các ứng dụng hiểu `transferContent` cùng định dạng ảnh mới. Kiểm tra tạo biên nhận, QR và đối soát trên môi trường test trước khi mở nhận bằng `CAMPAIGN_2027_DONATIONS_ENABLED=true`.

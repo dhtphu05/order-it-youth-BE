@@ -668,6 +668,7 @@ enum CampaignDonationStatus {
 model CampaignDonation {
   id                 String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   transferCode       String                    @unique @map("transfer_code") @db.VarChar(21)
+  transferContent    String?                   @map("transfer_content") @db.VarChar(95)
   idempotencyHash    String                    @unique @map("idempotency_hash") @db.Char(64)
   requestHash        String                    @map("request_hash") @db.Char(64)
   donorType          CampaignDonationDonorType @map("donor_type")
@@ -683,6 +684,8 @@ model CampaignDonation {
   bankTransactionRef String?                   @unique @map("bank_transaction_ref") @db.VarChar(120)
   confirmedBy        String?                   @map("confirmed_by") @db.Uuid
   confirmedAt        DateTime?                 @map("confirmed_at") @db.Timestamptz
+  deletedBy          String?                   @map("deleted_by") @db.Uuid
+  deletedAt          DateTime?                 @map("deleted_at") @db.Timestamptz
   createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz
 
   @@index([createdAt])

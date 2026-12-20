@@ -1,6 +1,8 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   Headers,
@@ -14,7 +16,11 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBody,
+  ApiCreatedResponse,
   ApiHeader,
+  ApiNoContentResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
@@ -27,8 +33,17 @@ import {
   CampaignDonationsQueryDto,
   ConfirmCampaignDonationDto,
   CreateCampaignDonationDto,
+  hasBankEvidence,
 } from './campaign-donations.dto';
 import { CampaignDonationsRateLimitGuard } from './campaign-donations-rate-limit.guard';
+import {
+  AdminCampaignDonationDto,
+  AdminCampaignDonationListDto,
+  CampaignDonationConfigDto,
+  CampaignDonationLedgerDto,
+  CampaignDonationReceiptDto,
+  CampaignDonationStatusDto,
+} from './campaign-donations.responses';
 import { CampaignDonationsService } from './campaign-donations.service';
 
 @ApiTags('Campaign 2027 – Donations')
@@ -39,6 +54,7 @@ export class CampaignDonationsController {
 
   @Get('config')
   @Header('Cache-Control', 'no-store')
+  @ApiOkResponse({ type: CampaignDonationConfigDto })
   @ApiOperation({
     summary: 'Check whether the 2027 campaign accepts donations',
   })
@@ -48,6 +64,7 @@ export class CampaignDonationsController {
 
   @Get('ledger')
   @Header('Cache-Control', 'no-store')
+  @ApiOkResponse({ type: CampaignDonationLedgerDto })
   @ApiOperation({
     summary: 'List confirmed 2027 donations anonymously',
     description: 'Defaults to page 1 with 10 donations per page.',
@@ -58,6 +75,7 @@ export class CampaignDonationsController {
 
   @Post()
   @Header('Cache-Control', 'no-store')
+  @ApiCreatedResponse({ type: CampaignDonationReceiptDto })
   @ApiHeader({
     name: 'Idempotency-Key',
     required: true,
@@ -75,11 +93,8 @@ export class CampaignDonationsController {
 
   @Get(':id')
   @Header('Cache-Control', 'no-store')
-  @ApiHeader({
-    name: 'Authorization',
-    required: true,
-    description: 'Bearer <private receipt status token>',
-  })
+  @ApiBearerAuth('campaign-donation-receipt')
+  @ApiOkResponse({ type: CampaignDonationStatusDto })
   @ApiOperation({
     summary: 'Read the payment status using the private receipt token',
   })
@@ -101,6 +116,7 @@ export class AdminCampaignDonationsController {
 
   @Get()
   @Header('Cache-Control', 'no-store')
+  @ApiOkResponse({ type: AdminCampaignDonationListDto })
   @ApiOperation({ summary: 'List 2027 donations for reconciliation' })
   list(@Query() query: CampaignDonationsQueryDto) {
     return this.donations.list(query);
@@ -109,14 +125,44 @@ export class AdminCampaignDonationsController {
   @Post(':id/confirm')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
+  @ApiBody({ required: false, type: ConfirmCampaignDonationDto })
+  @ApiOkResponse({ type: AdminCampaignDonationDto })
   @ApiOperation({
-    summary: 'Confirm an exact transfer verified by a campaign administrator',
+    summary: 'Confirm a transfer verified by a campaign administrator',
+    description:
+      'Use an empty body for manual confirmation or send all three bank statement fields for an exact match.',
   })
   confirm(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() body: ConfirmCampaignDonationDto,
     @Req() request: Request & { user?: { id?: string } },
   ) {
-    return this.donations.confirm(id, body, request.user?.id);
+    const evidence = body ?? {};
+    const rawBody: unknown = request.body;
+    if (
+      !hasBankEvidence(evidence) &&
+      rawBody !== undefined &&
+      (rawBody === null ||
+        typeof rawBody !== 'object' ||
+        Array.isArray(rawBody) ||
+        Object.keys(rawBody).length > 0)
+    ) {
+      throw new BadRequestException('Xác nhận thủ công cần yêu cầu rỗng.');
+    }
+    return this.donations.confirm(id, evidence, request.user?.id);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  @ApiNoContentResponse()
+  @ApiOperation({
+    summary: 'Remove a donation from the campaign and public ledger',
+  })
+  async remove(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() request: Request & { user?: { id?: string } },
+  ) {
+    await this.donations.remove(id, request.user?.id);
   }
 }

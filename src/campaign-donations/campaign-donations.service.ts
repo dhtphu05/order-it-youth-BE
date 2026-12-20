@@ -15,9 +15,12 @@ import {
   randomBytes,
   timingSafeEqual,
 } from 'node:crypto';
+import { generateVietQrPng } from '../orders/helpers/vietqr.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  MAX_CAMPAIGN_TRANSFER_CONTENT_LENGTH,
   MIN_CAMPAIGN_DONATION,
+  hasBankEvidence,
   type CampaignDonationPaginationDto,
   type CampaignDonationsQueryDto,
   type ConfirmCampaignDonationDto,
@@ -32,6 +35,7 @@ type Recipient = Pick<
 const adminSelection = {
   id: true,
   transferCode: true,
+  transferContent: true,
   amount: true,
   status: true,
   donorType: true,
@@ -45,6 +49,7 @@ const adminSelection = {
 
 const statusSelection = {
   transferCode: true,
+  transferContent: true,
   amount: true,
   status: true,
 } satisfies Prisma.CampaignDonationSelect;
@@ -61,6 +66,14 @@ const sha256 = (input: string) =>
 const isDuplicate = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError &&
   error.code === 'P2002';
+
+const normalizeMemoPart = (value: string) =>
+  value
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^A-Za-z0-9]/g, '');
 
 @Injectable()
 export class CampaignDonationsService {
@@ -98,6 +111,14 @@ export class CampaignDonationsService {
     const previous = await findPrevious();
     if (previous) return this.replay(previous, requestHash, receiver.secret);
 
+    const transferContent =
+      donor.donorType === 'student'
+        ? this.studentTransferContent(
+            donor.studentId,
+            donor.studentClass,
+            donor.fullName,
+          )
+        : null;
     try {
       const donation = await this.prisma.campaignDonation.create({
         data: {
@@ -105,6 +126,7 @@ export class CampaignDonationsService {
           ...receiver.recipient,
           amount: input.amount,
           transferCode: `XTN27${randomBytes(8).toString('hex').toUpperCase()}`,
+          transferContent,
           idempotencyHash,
           requestHash,
         },
@@ -138,17 +160,19 @@ export class CampaignDonationsService {
       throw new NotFoundException('Không tìm thấy khoản ủng hộ.');
     }
     const result = await this.prisma.campaignDonation.findUnique({
-      where: { id },
+      where: { id, deletedAt: null },
       select: statusSelection,
     });
     if (!result) throw new NotFoundException('Không tìm thấy khoản ủng hộ.');
-    return result;
+    const { transferContent, ...status } = result;
+    return transferContent ? { ...status, transferContent } : status;
   }
 
   async getLedger({ page = 1, limit = 10 }: CampaignDonationPaginationDto) {
     const where: Prisma.CampaignDonationWhereInput = {
       status: 'CONFIRMED',
       confirmedAt: { not: null },
+      deletedAt: null,
     };
     const [rows, totals] = await this.prisma.$transaction(
       [
@@ -187,7 +211,10 @@ export class CampaignDonationsService {
   async list(query: CampaignDonationsQueryDto) {
     const { page = 1, limit = 20, status } = query;
     const search = query.search?.trim();
-    const where: Prisma.CampaignDonationWhereInput = { status };
+    const where: Prisma.CampaignDonationWhereInput = {
+      status,
+      deletedAt: null,
+    };
     if (search) {
       const contains: Prisma.StringFilter = {
         contains: search,
@@ -195,9 +222,16 @@ export class CampaignDonationsService {
       };
       where.OR = [
         { transferCode: contains },
+        { transferContent: contains },
         { studentId: contains },
         { fullName: contains },
       ];
+      const normalizedName = normalizeMemoPart(search);
+      if (normalizedName && normalizedName !== search) {
+        where.OR.push({
+          transferContent: { ...contains, contains: normalizedName },
+        });
+      }
     }
     const [data, total] = await Promise.all([
       this.prisma.campaignDonation.findMany({
@@ -220,39 +254,48 @@ export class CampaignDonationsService {
     input: ConfirmCampaignDonationDto,
     actor: string | undefined,
   ) {
-    if (!actor || !isUUID(actor)) {
-      throw new UnauthorizedException('Không xác định được người đối soát.');
-    }
-    const bankTransactionRef = input.bankTransactionRef.trim().toUpperCase();
-    if (!/^[A-Z0-9][A-Z0-9._:/-]{0,119}$/.test(bankTransactionRef)) {
-      throw new BadRequestException('Mã giao dịch ngân hàng không hợp lệ.');
-    }
+    const confirmedBy = this.requireActor(actor);
+    const bankTransactionRef =
+      input.bankTransactionRef?.trim().toUpperCase() ?? null;
 
     const getDonation = () =>
       this.prisma.campaignDonation.findUnique({
-        where: { id },
+        where: { id, deletedAt: null },
         select: adminSelection,
       });
     const donation = await getDonation();
     if (!donation) throw new NotFoundException('Không tìm thấy khoản ủng hộ.');
-    if (
-      donation.amount !== input.amount ||
-      donation.transferCode !== input.transferCode.trim()
-    ) {
-      throw new ConflictException('Mã chuyển khoản hoặc số tiền không khớp.');
+    if (hasBankEvidence(input)) {
+      if (
+        !bankTransactionRef ||
+        !/^[A-Z0-9][A-Z0-9._:/-]{0,119}$/.test(bankTransactionRef)
+      ) {
+        throw new BadRequestException('Mã giao dịch ngân hàng không hợp lệ.');
+      }
+      if (
+        donation.amount !== input.amount ||
+        (donation.transferContent ?? donation.transferCode) !==
+          input.transferCode?.trim()
+      ) {
+        throw new ConflictException('Mã chuyển khoản hoặc số tiền không khớp.');
+      }
     }
     if (donation.status === 'CONFIRMED') {
-      if (donation.bankTransactionRef === bankTransactionRef) return donation;
+      if (
+        !bankTransactionRef ||
+        donation.bankTransactionRef === bankTransactionRef
+      )
+        return donation;
       throw new ConflictException('Khoản ủng hộ này đã được xác nhận.');
     }
 
     try {
       await this.prisma.campaignDonation.updateMany({
-        where: { id, status: 'PENDING' },
+        where: { id, status: 'PENDING', deletedAt: null },
         data: {
           status: 'CONFIRMED',
           bankTransactionRef,
-          confirmedBy: actor,
+          confirmedBy,
           confirmedAt: new Date(),
         },
       });
@@ -266,13 +309,38 @@ export class CampaignDonationsService {
     const current = await getDonation();
     if (
       current?.status !== 'CONFIRMED' ||
-      current.bankTransactionRef !== bankTransactionRef
+      (bankTransactionRef !== null &&
+        current.bankTransactionRef !== bankTransactionRef)
     ) {
       throw new ConflictException(
         'Khoản ủng hộ đã thay đổi. Vui lòng tải lại danh sách.',
       );
     }
     return current;
+  }
+
+  async remove(id: string, actor: string | undefined) {
+    const deletedBy = this.requireActor(actor);
+    const { count } = await this.prisma.campaignDonation.updateMany({
+      where: { id, deletedAt: null },
+      data: { deletedAt: new Date(), deletedBy },
+    });
+    if (
+      count === 0 &&
+      !(await this.prisma.campaignDonation.findUnique({
+        where: { id },
+        select: { id: true },
+      }))
+    ) {
+      throw new NotFoundException('Không tìm thấy khoản ủng hộ.');
+    }
+  }
+
+  private requireActor(actor: string | undefined) {
+    if (!actor || !isUUID(actor)) {
+      throw new UnauthorizedException('Không xác định được quản trị viên.');
+    }
+    return actor;
   }
 
   private readDonor(input: CreateCampaignDonationDto) {
@@ -300,6 +368,28 @@ export class CampaignDonationsService {
       );
     }
     return { donorType: input.donorType, fullName, studentId, studentClass };
+  }
+
+  private studentTransferContent(
+    studentId: string,
+    studentClass: string,
+    fullName: string,
+  ) {
+    const classPart = normalizeMemoPart(studentClass);
+    const namePart = normalizeMemoPart(fullName);
+    const transferContent = `${studentId}_${classPart}_${namePart}_UngHoXTN2027`;
+    if (
+      !classPart ||
+      !namePart ||
+      transferContent.length > MAX_CAMPAIGN_TRANSFER_CONTENT_LENGTH
+    ) {
+      throw new BadRequestException({
+        code: 'CAMPAIGN_2027_TRANSFER_CONTENT_INVALID',
+        message:
+          'Họ tên và lớp phải tạo được nội dung chuyển khoản hợp lệ, tối đa 95 ký tự cả mã số sinh viên.',
+      });
+    }
+    return transferContent;
   }
 
   private getReceiver(): { recipient: Recipient; secret: string } | undefined {
@@ -354,6 +444,12 @@ export class CampaignDonationsService {
     requestHash: string,
     secret: string,
   ) {
+    if (donation.deletedAt) {
+      throw new ConflictException({
+        code: 'CAMPAIGN_2027_DONATION_REMOVED',
+        message: 'Khoản ủng hộ đã bị xóa. Vui lòng gửi khoản ủng hộ mới.',
+      });
+    }
     if (donation.requestHash !== requestHash) {
       throw new ConflictException(
         'Mã gửi đã được dùng cho một khoản ủng hộ khác.',
@@ -362,10 +458,11 @@ export class CampaignDonationsService {
     return this.receipt(donation, secret);
   }
 
-  private receipt(donation: CampaignDonation, secret: string) {
+  private async receipt(donation: CampaignDonation, secret: string) {
     const {
       id,
       transferCode,
+      transferContent,
       amount,
       status,
       bankCode,
@@ -379,12 +476,23 @@ export class CampaignDonationsService {
     qr.searchParams.set('amount', String(amount));
     qr.searchParams.set('addInfo', transferCode);
     qr.searchParams.set('accountName', accountName);
+    const qrUrl = transferContent
+      ? `data:image/png;base64,${(
+          await generateVietQrPng({
+            bankBin: bankCode,
+            accountNo: accountNumber,
+            amount,
+            transferContent,
+          })
+        ).toString('base64')}`
+      : qr.toString();
     return {
       id,
       transferCode,
+      ...(transferContent ? { transferContent } : {}),
       amount,
       status,
-      qrUrl: qr.toString(),
+      qrUrl,
       recipient: { bankName, accountNumber, accountName },
       statusToken: this.statusToken(id, secret),
     };
