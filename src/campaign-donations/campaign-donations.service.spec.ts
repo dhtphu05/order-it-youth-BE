@@ -108,6 +108,12 @@ function setup(overrides: Partial<typeof bankDetails> = {}) {
         ).length,
       ),
     ),
+    groupBy: jest.fn<
+      Promise<
+        { status: string; _count: { _all: number }; _sum: { amount: number } }[]
+      >,
+      [Prisma.CampaignDonationGroupByArgs]
+    >(() => Promise.resolve([])),
     aggregate: jest.fn<
       Promise<{ _count: { _all: number }; _sum: { amount: number | null } }>,
       [Prisma.CampaignDonationAggregateArgs]
@@ -511,6 +517,53 @@ describe('CampaignDonationsService', () => {
     await expect(
       service.getStatus(b.id, `Bearer ${b.statusToken}`),
     ).resolves.toMatchObject({ status: 'PENDING' });
+  });
+
+  it('keeps campaign totals independent of the filtered page and excludes deleted donations', async () => {
+    const { service, db, transaction } = setup();
+    db.groupBy.mockResolvedValueOnce([
+      { status: 'PENDING', _count: { _all: 8 }, _sum: { amount: 410_000 } },
+      { status: 'CONFIRMED', _count: { _all: 19 }, _sum: { amount: 920_000 } },
+    ]);
+    const result = await service.list({
+      status: 'PENDING',
+      search: 'Nobody',
+      page: 2,
+      limit: 20,
+    });
+    expect(result).toEqual({
+      data: [],
+      meta: { page: 2, limit: 20, total: 0, pages: 0 },
+      summary: {
+        totalCount: 27,
+        confirmedCount: 19,
+        confirmedAmount: 920_000,
+        pendingCount: 8,
+        pendingAmount: 410_000,
+      },
+    });
+    expect(db.groupBy).toHaveBeenCalledWith({
+      by: ['status'],
+      where: { deletedAt: null },
+      _count: { _all: true },
+      _sum: { amount: true },
+    });
+    expect(transaction).toHaveBeenCalledWith(expect.any(Array), {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+    });
+  });
+
+  it('returns zero totals for an empty campaign', async () => {
+    const { service } = setup();
+    await expect(service.list({})).resolves.toMatchObject({
+      summary: {
+        totalCount: 0,
+        confirmedCount: 0,
+        confirmedAmount: 0,
+        pendingCount: 0,
+        pendingAmount: 0,
+      },
+    });
   });
 
   it('lists only selected campaign records and omits security material', async () => {

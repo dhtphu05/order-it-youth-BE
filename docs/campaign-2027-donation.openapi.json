@@ -701,6 +701,35 @@
           "pages"
         ]
       },
+      "AdminCampaignDonationSummaryDto": {
+        "type": "object",
+        "properties": {
+          "totalCount": {
+            "type": "integer"
+          },
+          "confirmedCount": {
+            "type": "integer"
+          },
+          "confirmedAmount": {
+            "type": "integer",
+            "description": "Confirmed amount in VND"
+          },
+          "pendingCount": {
+            "type": "integer"
+          },
+          "pendingAmount": {
+            "type": "integer",
+            "description": "Pending amount in VND"
+          }
+        },
+        "required": [
+          "totalCount",
+          "confirmedCount",
+          "confirmedAmount",
+          "pendingCount",
+          "pendingAmount"
+        ]
+      },
       "AdminCampaignDonationListDto": {
         "type": "object",
         "properties": {
@@ -712,11 +741,20 @@
           },
           "meta": {
             "$ref": "#/components/schemas/CampaignDonationPageMetaDto"
+          },
+          "summary": {
+            "description": "Campaign totals excluding deleted donations, regardless of filters or page",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminCampaignDonationSummaryDto"
+              }
+            ]
           }
         },
         "required": [
           "data",
-          "meta"
+          "meta",
+          "summary"
         ]
       },
       "ConfirmCampaignDonationDto": {

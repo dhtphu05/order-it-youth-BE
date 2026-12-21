@@ -326,19 +326,40 @@ export class CampaignDonationsService {
         });
       }
     }
-    const [data, total] = await Promise.all([
-      this.prisma.campaignDonation.findMany({
-        where,
-        skip: (page - 1) * limit,
-        take: limit,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: adminSelection,
-      }),
-      this.prisma.campaignDonation.count({ where }),
-    ]);
+    const campaignTotals = this.prisma.campaignDonation.groupBy({
+      by: ['status'],
+      where: { deletedAt: null },
+      _count: { _all: true },
+      _sum: { amount: true },
+    });
+    const [data, total, groups] = await this.prisma.$transaction(
+      [
+        this.prisma.campaignDonation.findMany({
+          where,
+          skip: (page - 1) * limit,
+          take: limit,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: adminSelection,
+        }),
+        this.prisma.campaignDonation.count({ where }),
+        campaignTotals,
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+    const confirmed = groups.find((group) => group.status === 'CONFIRMED');
+    const pending = groups.find((group) => group.status === 'PENDING');
+    const confirmedCount = confirmed?._count._all ?? 0;
+    const pendingCount = pending?._count._all ?? 0;
     return {
       data: data.map(asAdminDonation),
       meta: { page, limit, total, pages: Math.ceil(total / limit) },
+      summary: {
+        totalCount: confirmedCount + pendingCount,
+        confirmedCount,
+        confirmedAmount: confirmed?._sum.amount ?? 0,
+        pendingCount,
+        pendingAmount: pending?._sum.amount ?? 0,
+      },
     };
   }
 

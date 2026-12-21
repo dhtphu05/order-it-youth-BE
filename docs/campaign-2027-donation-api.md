@@ -78,6 +78,8 @@ Phản hồi `200 OK` trả `amount`, `transferCode`, `transferContent` nếu c�
 
 ## Tìm kiếm và xác nhận từ trang quản trị
 
+`GET /api/admin/campaigns/2027/donations` trả `data` cho trang hiện tại và `meta.total` cho số kết quả khớp bộ lọc. Trường `summary` thống kê toàn chiến dịch 2027, loại trừ các khoản đã xóa và độc lập với `page`, `limit`, `search`, `status`. Dùng `totalCount` cho tổng số khoản, `confirmedCount` và `confirmedAmount` cho số khoản và số tiền đã đối soát, `pendingCount` và `pendingAmount` cho số khoản và số tiền chờ đối soát. Số tiền tính bằng đồng. Nhóm chưa có khoản nào trả về số lượng và số tiền bằng 0.
+
 Dùng `search` với họ tên, mã số sinh viên, mã ủng hộ hoặc nội dung chuyển khoản. API tìm theo phần chuỗi và bỏ qua khác biệt chữ hoa, chữ thường. Với biên nhận sinh viên có `transferContent`, API cũng tìm theo tên đã bỏ dấu, khoảng trắng và ký tự ngoài chữ, số trong nội dung chuyển khoản. Ví dụ `Nguyễn Văn An` có thể tìm thấy nội dung chứa `NguyenVanAn`. Có thể kết hợp với `status=PENDING` hoặc `status=CONFIRMED`.
 
 Ban tổ chức kiểm tra sao kê trước khi xác nhận. Nếu nhiều biên nhận có cùng nội dung và số tiền, đối chiếu thêm biên nhận của người ủng hộ và thời điểm giao dịch để chọn bản ghi. Tích hợp nút xác nhận trên hệ thống quản trị hoặc backend có kiểm tra quyền `ADMIN`. Giữ JWT quản trị và thông tin đăng nhập ngoài mã frontend công khai.

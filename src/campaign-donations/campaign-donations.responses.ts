@@ -129,12 +129,36 @@ class CampaignDonationPageMetaDto {
   pages!: number;
 }
 
+class AdminCampaignDonationSummaryDto {
+  @ApiProperty({ type: 'integer' })
+  totalCount!: number;
+
+  @ApiProperty({ type: 'integer' })
+  confirmedCount!: number;
+
+  @ApiProperty({ type: 'integer', description: 'Confirmed amount in VND' })
+  confirmedAmount!: number;
+
+  @ApiProperty({ type: 'integer' })
+  pendingCount!: number;
+
+  @ApiProperty({ type: 'integer', description: 'Pending amount in VND' })
+  pendingAmount!: number;
+}
+
 export class AdminCampaignDonationListDto {
   @ApiProperty({ type: [AdminCampaignDonationDto] })
   data!: AdminCampaignDonationDto[];
 
   @ApiProperty({ type: CampaignDonationPageMetaDto })
   meta!: CampaignDonationPageMetaDto;
+
+  @ApiProperty({
+    type: AdminCampaignDonationSummaryDto,
+    description:
+      'Campaign totals excluding deleted donations, regardless of filters or page',
+  })
+  summary!: AdminCampaignDonationSummaryDto;
 }
 
 class CampaignDonationLedgerRowDto {
