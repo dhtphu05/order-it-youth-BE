@@ -43,6 +43,8 @@ import {
   AdminStartFulfilmentDto,
 } from './dto/admin-fulfilment.dto';
 
+import { writeOrderExport } from './admin-orders-excel';
+
 const warehouseOrderInclude = { warehouse_batch_order: { select: orderDeliveryWarehouseSelection } };
 
 @Injectable()
@@ -53,10 +55,7 @@ export class AdminOrdersService {
     @Optional() private readonly teamWarehouse?: TeamWarehouseCommands,
   ) {}
 
-  async list(query: AdminOrderListQueryDto) {
-    const page = query.page ?? 1;
-    const limit = query.limit ?? 20;
-
+  private listWhere(query: AdminOrderListQueryDto) {
     const showDeleted = query.visibility === 'deleted';
     const where: Prisma.ordersWhereInput = {
       deleted_at: showDeleted ? { not: null } : null,
@@ -92,6 +91,22 @@ export class AdminOrdersService {
         { email: { contains: query.q, mode: 'insensitive' } },
       ] as Prisma.ordersWhereInput[];
     }
+    return where;
+  }
+
+  exportOrders(query: AdminOrderListQueryDto) {
+    return writeOrderExport(
+      this.prisma,
+      this.listWhere(query),
+      query.visibility === 'deleted' ? 'deleted_at' : 'created_at',
+    );
+  }
+
+  async list(query: AdminOrderListQueryDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const showDeleted = query.visibility === 'deleted';
+    const where = this.listWhere(query);
 
     const [totals, data] = await this.prisma.$transaction([
       this.prisma.orders.aggregate({ where, _count: true, _sum: { grand_total_vnd: true } }),

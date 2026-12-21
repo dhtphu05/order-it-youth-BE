@@ -156,6 +156,44 @@ describe('unfiltered lists remain compatible', () => {
   });
 });
 
+describe('Excel export filters', () => {
+  it.each([
+    { visibility: 'active', deliveryStatus: 'DELIVERED' },
+    { visibility: 'deleted' },
+  ] as const)('exports every admin match for $visibility without pagination', async filters => {
+    const { prisma, admin } = setup();
+    const query = Object.assign(new AdminOrderListQueryDto(), filters, {
+      q: 'ABC', paymentMethod: 'CASH', page: 2, limit: 10,
+    });
+    prisma.orders.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{
+      code: 'ABC123',
+      full_name: 'Khách thử',
+      phone: '0900000000',
+      created_at: new Date('2026-01-01T00:00:00Z'),
+      deleted_at: filters.visibility === 'deleted' ? new Date('2026-01-01T01:00:00Z') : null,
+      grand_total_vnd: 120000,
+      payment_method: 'CASH',
+      payment_status: 'SUCCESS',
+      order_status: 'FULFILLED',
+      fulfillment_type: 'DELIVERY',
+      items: [{ title_snapshot: 'Bánh', quantity: 2 }],
+      shipment: { status: 'DELIVERED' },
+    }]);
+
+    await admin.list(query);
+    const file = await admin.exportOrders(query);
+    const calls = prisma.orders.findMany.mock.calls as [Prisma.ordersFindManyArgs][];
+    expect(calls).toHaveLength(2);
+    const [[list], [exported]] = calls;
+    expect(exported.where).toEqual(list.where);
+    expect(exported.orderBy).toEqual(list.orderBy);
+    expect(exported).not.toHaveProperty('skip');
+    expect(exported).not.toHaveProperty('take');
+    expect(exported.select?.phone).toBe(true);
+    expect(file.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  });
+});
+
 describe('completed delivery with other order filters', () => {
   it.each([AdminOrderListQueryDto, TeamOrderListQueryDto])('keeps search, payment, totals and existing scope for %p', async (QueryDto) => {
     const { prisma, admin, team } = setup();

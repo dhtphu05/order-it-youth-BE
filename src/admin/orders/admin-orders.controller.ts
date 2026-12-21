@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Post,
@@ -15,6 +16,7 @@ import {
   ApiExtraModels,
   ApiOperation,
   ApiParam,
+  ApiProduces,
   ApiQuery,
   ApiResponse,
   ApiTags,
@@ -37,6 +39,7 @@ import {
 import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 import { OrderListResponseDto } from '../../common/dto/order-list-response.dto';
 import { OrderResponseDto } from '../../orders/dto/order-response.dto';
+import { orderExcelContentType, orderExcelDownload } from './admin-orders-excel';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -137,6 +140,13 @@ export class AdminOrdersController {
   })
   list(@Query() query: AdminOrderListQueryDto) {
     return this.service.list(query);
+  }
+
+  @Get('export.xlsx')
+  @Header('Cache-Control', 'private, no-store')
+  @ApiProduces(orderExcelContentType)
+  async exportOrders(@Query() query: AdminOrderListQueryDto) {
+    return orderExcelDownload(await this.service.exportOrders(query));
   }
 
   @Get(':code')

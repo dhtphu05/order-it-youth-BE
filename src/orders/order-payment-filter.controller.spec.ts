@@ -20,7 +20,7 @@ const syntheticSecret = 'order-payment-filter-local-test-only';
 const list = () => jest.fn().mockResolvedValue({ data: [], total: 0 });
 const team = { listOrdersForTeams: list() };
 const shipments = { listMyShipments: list(), listUnassignedOrdersForTeams: list() };
-const admin = { list: list() };
+const admin = { list: list(), exportOrders: jest.fn().mockResolvedValue(Buffer.from('workbook')) };
 const warehouse = { mine: list(), orders: list(), requireMembership: jest.fn().mockResolvedValue(undefined) };
 const prisma = {
   users: { findUnique: jest.fn() },
@@ -71,6 +71,29 @@ describe('payment preference filters at HTTP boundaries', () => {
     jest.clearAllMocks();
     prisma.users.findUnique.mockResolvedValue({ id: subject, role: 'STAFF' });
     prisma.team_members.findMany.mockResolvedValue([{ team_id: teamId, role: 'MANAGER' }]);
+  });
+
+  it('exports Excel only for administrators and validates the query', async () => {
+    const route = '/api/admin/orders/export.xlsx';
+    await request(app.getHttpServer()).get(route).expect(401);
+    await request(app.getHttpServer()).get(route)
+      .set('Authorization', authorization).expect(403);
+
+    prisma.users.findUnique.mockResolvedValue({ id: subject, role: 'ADMIN' });
+    await request(app.getHttpServer()).get(route).set('Authorization', authorization)
+      .query({ paymentMethod: 'VIETQR' }).expect(400);
+    expect(admin.exportOrders).not.toHaveBeenCalled();
+
+    await request(app.getHttpServer()).get(route).set('Authorization', authorization)
+      .query({ paymentMethod: 'CASH', q: 'ABC', deliveryStatus: 'DELIVERED' })
+      .expect('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .expect('Content-Disposition', /attachment;.*\.xlsx/)
+      .expect('Cache-Control', 'private, no-store')
+      .expect(200);
+    expect(admin.exportOrders).toHaveBeenCalledTimes(1);
+    expect(admin.exportOrders).toHaveBeenCalledWith(expect.objectContaining({
+      paymentMethod: 'CASH', q: 'ABC', deliveryStatus: 'DELIVERED',
+    }));
   });
 
   describe.each(routes)('$route', ({ route, action }) => {
