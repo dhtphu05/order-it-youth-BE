@@ -12,6 +12,7 @@ import {
   Post,
   Query,
   Req,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -23,6 +24,7 @@ import {
   ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiProduces,
   ApiTags,
   ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
@@ -30,7 +32,9 @@ import type { Request } from 'express';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { donationExcelContentType } from './campaign-donations-excel';
 import {
+  CampaignDonationExportQueryDto,
   CampaignDonationLedgerSearchDto,
   CampaignDonationPaginationDto,
   CampaignDonationsQueryDto,
@@ -139,6 +143,20 @@ export class AdminCampaignDonationsController {
   @ApiOperation({ summary: 'List 2027 donations for reconciliation' })
   list(@Query() query: CampaignDonationsQueryDto) {
     return this.donations.list(query);
+  }
+
+  @Get('export.xlsx')
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary: 'Export all active 2027 donations by optional status',
+  })
+  @ApiProduces(donationExcelContentType)
+  @ApiOkResponse({ schema: { type: 'string', format: 'binary' } })
+  async exportDonations(@Query() query: CampaignDonationExportQueryDto) {
+    return new StreamableFile(await this.donations.exportDonations(query), {
+      type: donationExcelContentType,
+      disposition: 'attachment; filename="ung-ho-2027.xlsx"',
+    });
   }
 
   @Post(':id/confirm')

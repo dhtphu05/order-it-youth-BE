@@ -17,11 +17,13 @@ import {
 } from 'node:crypto';
 import { generateVietQrPng } from '../orders/helpers/vietqr.helper';
 import { PrismaService } from '../prisma/prisma.service';
+import { writeDonationExport } from './campaign-donations-excel';
 import {
   CAMPAIGN_STUDENT_ID_PATTERN,
   MAX_CAMPAIGN_TRANSFER_CONTENT_LENGTH,
   MIN_CAMPAIGN_DONATION,
   hasBankEvidence,
+  type CampaignDonationExportQueryDto,
   type CampaignDonationLedgerSearchDto,
   type CampaignDonationPaginationDto,
   type CampaignDonationsQueryDto,
@@ -72,6 +74,8 @@ const asAdminDonation = (record: AdminDonation) => ({
   ...record,
   transferDate: ledgerDate.format(record.createdAt),
 });
+
+export type DonationExportRow = ReturnType<typeof asAdminDonation>;
 
 function maskedDonorName(fullName: string | null): string | null {
   const words = fullName?.trim().split(/\s+/);
@@ -361,6 +365,15 @@ export class CampaignDonationsService {
         pendingAmount: pending?._sum.amount ?? 0,
       },
     };
+  }
+
+  async exportDonations({ status }: CampaignDonationExportQueryDto) {
+    const donations = await this.prisma.campaignDonation.findMany({
+      where: { deletedAt: null, status },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: adminSelection,
+    });
+    return writeDonationExport(donations.map(asAdminDonation));
   }
 
   async confirm(

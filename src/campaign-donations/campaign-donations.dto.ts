@@ -13,7 +13,7 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
 
 export const MIN_CAMPAIGN_DONATION = 5_000;
 export const MAX_CAMPAIGN_DONATION = 2_147_483_647;
@@ -120,6 +120,11 @@ export class CampaignDonationsQueryDto extends CampaignDonationPaginationDto {
   @Matches(/^[^\p{Cc}]*$/u)
   search?: string;
 }
+
+export class CampaignDonationExportQueryDto extends PickType(
+  CampaignDonationsQueryDto,
+  ['status'] as const,
+) {}
 
 export const hasBankEvidence = ({
   amount,

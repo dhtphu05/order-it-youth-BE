@@ -14,6 +14,7 @@ Dùng địa chỉ backend của môi trường cần tích hợp. Các ví dụ
 | `GET /api/campaigns/2027/donations/ledger`              | Công khai                                           | Các khoản đã xác nhận với tên đã che, ngày chuyển, ngày xác nhận và số tiền |
 | `POST /api/campaigns/2027/donations/ledger/search`      | Công khai                                           | Tra cứu khoản đã xác nhận theo đầy đủ MSSV hoặc họ tên                     |
 | `GET /api/admin/campaigns/2027/donations`               | JWT của tài khoản `ADMIN`                           | Danh sách đối soát, hỗ trợ `page`, `limit`, `status` và `search`            |
+| `GET /api/admin/campaigns/2027/donations/export.xlsx`   | JWT của tài khoản `ADMIN`                           | Tệp Excel các khoản ủng hộ theo trạng thái                                  |
 | `POST /api/admin/campaigns/2027/donations/{id}/confirm` | JWT của tài khoản `ADMIN`                           | Xác nhận khoản ủng hộ đã đối chiếu                                         |
 | `DELETE /api/admin/campaigns/2027/donations/{id}`       | JWT của tài khoản `ADMIN`                           | Xóa mềm khoản ủng hộ, trả `204 No Content`                                  |
 
@@ -75,6 +76,18 @@ Authorization: Bearer <statusToken>
 ```
 
 Phản hồi `200 OK` trả `amount`, `transferCode`, `transferContent` nếu có và `status` là `PENDING` hoặc `CONFIRMED`. Khoản đã xóa trả `404`.
+
+## Xuất Excel từ trang quản trị
+
+Trong **Ủng hộ 2027**, chọn **Xuất Excel** rồi chọn phạm vi. API `GET /api/admin/campaigns/2027/donations/export.xlsx` xuất toàn chiến dịch theo lựa chọn này, bỏ qua ô tìm kiếm, bộ lọc của bảng và phân trang. Các khoản đã xóa luôn được loại trừ.
+
+| Lựa chọn | Tham số truy vấn |
+| --- | --- |
+| Đã xác nhận | `status=CONFIRMED` |
+| Toàn bộ | Bỏ tham số `status` |
+| Chưa xác nhận | `status=PENDING` |
+
+Mỗi dòng tương ứng một khoản ủng hộ. Ngày chuyển là ngày tạo yêu cầu theo giờ Việt Nam. Số tiền tính bằng đồng, MSSV được lưu dạng văn bản để giữ số 0 đầu. Khi không có khoản phù hợp, tệp chỉ chứa hàng tiêu đề. Tệp có thông tin cá nhân và email sinh viên, chỉ dùng nội bộ.
 
 ## Tìm kiếm và xác nhận từ trang quản trị
 

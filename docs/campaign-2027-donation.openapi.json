@@ -255,6 +255,47 @@
         ]
       }
     },
+    "/api/admin/campaigns/2027/donations/export.xlsx": {
+      "get": {
+        "operationId": "AdminCampaignDonationsController_exportDonations",
+        "parameters": [
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "CONFIRMED"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin-jwt": []
+          }
+        ],
+        "summary": "Export all active 2027 donations by optional status",
+        "tags": [
+          "Admin – Campaign 2027 Donations"
+        ]
+      }
+    },
     "/api/admin/campaigns/2027/donations/{id}/confirm": {
       "post": {
         "description": "Confirm manually or send the three bank statement fields for an exact match. The transfer date is derived from the donation request.",

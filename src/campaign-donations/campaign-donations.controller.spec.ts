@@ -56,6 +56,7 @@ const service = {
     status: 'PENDING',
   })),
   list: jest.fn(() => ({ data: [] })),
+  exportDonations: jest.fn(() => Buffer.from('workbook')),
   getLedger: jest.fn(() => ledgerPage),
   searchLedger: jest.fn(() => ledgerSearchPage),
   confirm: jest.fn(() => ({ status: 'CONFIRMED' })),
@@ -196,6 +197,41 @@ it('exports typed OpenAPI responses for clients creating and reconciling donatio
     required: ['transferCode', 'amount', 'status'],
     properties: { transferContent: { type: 'string', maxLength: 95 } },
   });
+});
+
+describe('admin donation Excel export', () => {
+  const path = `${adminPath}/export.xlsx`;
+
+  it('requires an administrator and rejects invalid or repeated statuses', async () => {
+    await http().get(path).expect(401);
+    await http().get(path).set('Authorization', authorize('STAFF')).expect(403);
+    for (const status of ['INVALID', '', ['PENDING', 'CONFIRMED']]) {
+      await http()
+        .get(path)
+        .set('Authorization', authorize('ADMIN'))
+        .query({ status })
+        .expect(400);
+    }
+    expect(service.exportDonations).not.toHaveBeenCalled();
+  });
+
+  it.each([{}, { status: 'CONFIRMED' }, { status: 'PENDING' }])(
+    'downloads a private workbook for %j without table filters',
+    async (scope) => {
+      await http()
+        .get(path)
+        .set('Authorization', authorize('ADMIN'))
+        .query({ ...scope, page: 2, limit: 1, search: 'ignored' })
+        .expect('Cache-Control', 'private, no-store')
+        .expect('Content-Disposition', /attachment;.*ung-ho-2027.*\.xlsx/)
+        .expect(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        .expect(200);
+      expect(service.exportDonations).toHaveBeenCalledWith(scope);
+    },
+  );
 });
 
 it('validates integer VND before creating a campaign receipt', async () => {
