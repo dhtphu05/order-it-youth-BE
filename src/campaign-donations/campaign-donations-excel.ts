@@ -19,6 +19,7 @@ const columns = [
   ['Lớp', 16],
   ['Email sinh viên', 36],
   ['Số tiền (đ)', 18],
+  ['Điểm PVCĐ quy đổi', 23],
   ['Trạng thái', 20],
   ['Ngày chuyển', 18],
   ['Xác nhận lúc (giờ VN)', 25],
@@ -32,8 +33,18 @@ function text(value: string | null) {
   return { type: String, value: value ?? '' };
 }
 
+function pvcdPoints2027(amount: number): number {
+  if (amount < 20_000) return 0;
+  if (amount < 40_000) return 3;
+  if (amount < 60_000) return 5;
+  if (amount < 100_000) return 7;
+  if (amount < 120_000) return 8;
+  return 10;
+}
+
 function donationRow(donation: DonationExportRow, index: number): Row {
   const student = donation.donorType === 'student';
+  const confirmed = donation.status === 'CONFIRMED';
   return [
     { type: Number, value: index + 1 },
     text(donation.fullName || 'Khách ẩn danh'),
@@ -41,7 +52,10 @@ function donationRow(donation: DonationExportRow, index: number): Row {
     text(student ? donation.studentClass : null),
     text(student ? donation.studentEmail : null),
     { type: Number, value: donation.amount, format: '#,##0' },
-    text(donation.status === 'CONFIRMED' ? 'Đã xác nhận' : 'Chưa xác nhận'),
+    student && confirmed
+      ? { type: Number, value: pvcdPoints2027(donation.amount) }
+      : null,
+    text(confirmed ? 'Đã xác nhận' : 'Chưa xác nhận'),
     {
       type: Date,
       value: new Date(donation.transferDate),

@@ -38,6 +38,45 @@ const guest = {
 };
 
 describe('campaign donation workbook', () => {
+  it('exports numeric 2027 PVCĐ points per confirmed student donation only', async () => {
+    const tiers = [
+      [19_999, 0],
+      [20_000, 3],
+      [39_999, 3],
+      [40_000, 5],
+      [59_999, 5],
+      [60_000, 7],
+      [99_999, 7],
+      [100_000, 8],
+      [119_999, 8],
+      [120_000, 10],
+      [250_000, 10],
+    ];
+    const findMany = jest
+      .fn()
+      .mockResolvedValue([
+        ...tiers.map(([amount]) => ({ ...student, amount })),
+        { ...student, status: 'PENDING', confirmedAt: null },
+        { ...guest, status: 'CONFIRMED', confirmedAt: student.confirmedAt },
+      ]);
+    const service = new CampaignDonationsService(
+      { campaignDonation: { findMany } } as unknown as PrismaService,
+      new ConfigService(),
+    );
+
+    await service.exportDonations({});
+    const rows = jest.mocked(writeExcelFile).mock.lastCall?.[0];
+    expect(rows?.[0]).toHaveProperty('6.value', 'Điểm PVCĐ quy đổi');
+    tiers.forEach(([, points], index) => {
+      expect(rows?.[index + 1]).toHaveProperty('6', {
+        type: Number,
+        value: points,
+      });
+    });
+    expect(rows?.[tiers.length + 1]).toHaveProperty('6', null);
+    expect(rows?.[tiers.length + 2]).toHaveProperty('6', null);
+  });
+
   it.each(['PENDING', 'CONFIRMED', undefined] as const)(
     'exports all active rows in scope %s as XLSX',
     async (status) => {

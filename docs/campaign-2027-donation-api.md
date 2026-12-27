@@ -89,6 +89,17 @@ Trong **Ủng hộ 2027**, chọn **Xuất Excel** rồi chọn phạm vi. API `
 
 Mỗi dòng tương ứng một khoản ủng hộ. Ngày chuyển là ngày tạo yêu cầu theo giờ Việt Nam. Số tiền tính bằng đồng, MSSV được lưu dạng văn bản để giữ số 0 đầu. Khi không có khoản phù hợp, tệp chỉ chứa hàng tiêu đề. Tệp có thông tin cá nhân và email sinh viên, chỉ dùng nội bộ.
 
+Cột **Điểm PVCĐ quy đổi** nằm sau **Số tiền (đ)**. Backend tính điểm riêng cho từng khoản sinh viên đã xác nhận, không cộng dồn theo MSSV. Ô điểm để trống với khách và khoản chưa xác nhận. Đoàn trường thẩm định và công nhận điểm chính thức.
+
+| Số tiền mỗi khoản (đ)       | Điểm PVCĐ quy đổi |
+| --------------------------- | ----------------: |
+| Dưới 20.000                 |                 0 |
+| Từ 20.000 đến dưới 40.000   |                 3 |
+| Từ 40.000 đến dưới 60.000   |                 5 |
+| Từ 60.000 đến dưới 100.000  |                 7 |
+| Từ 100.000 đến dưới 120.000 |                 8 |
+| Từ 120.000                  |                10 |
+
 ## Tìm kiếm và xác nhận từ trang quản trị
 
 `GET /api/admin/campaigns/2027/donations` trả `data` cho trang hiện tại và `meta.total` cho số kết quả khớp bộ lọc. Trường `summary` thống kê toàn chiến dịch 2027, loại trừ các khoản đã xóa và độc lập với `page`, `limit`, `search`, `status`. Dùng `totalCount` cho tổng số khoản, `confirmedCount` và `confirmedAmount` cho số khoản và số tiền đã đối soát, `pendingCount` và `pendingAmount` cho số khoản và số tiền chờ đối soát. Số tiền tính bằng đồng. Nhóm chưa có khoản nào trả về số lượng và số tiền bằng 0.
